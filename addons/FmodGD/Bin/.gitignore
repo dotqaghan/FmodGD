@@ -1,0 +1,17 @@
+Linux/*
+Mac/*
+Android/*
+Windows/*
+
+# Unignore .gitkeep to preserve directory structure
+!*/.gitkeep
+!**/.gitkeep
+!*/README.md
+!README.md
+!.gdignore
+
+*/bin
+*/doc
+*/plugins
+*/api/*/examples
+*/api/*/inc

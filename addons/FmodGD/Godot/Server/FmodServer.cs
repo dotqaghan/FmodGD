@@ -1,0 +1,580 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
+using System.Runtime.Loader;
+using Addons.FmodGD.Interop;
+using Addons.FmodGD.Studio;
+using Godot;
+
+namespace Addons.FmodGD;
+
+using Interop_Fmod = Interop.Fmod;
+
+/// <summary>
+///     A manager class that owns the FMOD Studio System lifetime, intended to be autoloaded.
+///     Coordinates subsystem managers for Banks, Buses, Parameters, Listeners, Playback, and Diagnostics.
+/// </summary>
+[Tool]
+[GlobalClass]
+[Icon("res://addons/FmodGD/icons/FmodServer.svg")]
+public partial class FmodServer : Node
+{
+    [Signal]
+    public delegate void BankLoadedEventHandler(string bankPath);
+
+    public enum OverlayMode
+    {
+        Disabled = 0,
+        Enabled = 1,
+        Development = 2
+    }
+
+    public enum ScreenPosition
+    {
+        TopLeft = 0,
+        TopCenter = 1,
+        TopRight = 2,
+        BottomLeft = 3,
+        BottomCenter = 4,
+        BottomRight = 5,
+        Center = 6
+    }
+
+    private static FmodServer? _instance;
+    private InitState _initState = InitState.NotInitialized;
+
+    static FmodServer()
+    {
+        var alc = AssemblyLoadContext.GetLoadContext(typeof(FmodServer).Assembly);
+        if (alc != null && alc.IsCollectible) alc.Unloading += _ => Shutdown();
+    }
+
+    private readonly FmodBankManager _banks;
+    private readonly FmodBusManager _buses;
+    private readonly FmodParameterManager _parameters;
+    private readonly FmodListenerManager _listeners;
+    private readonly FmodPlaybackManager _playback;
+    private readonly FmodEventCache _cache;
+    private readonly FmodDialogueManager _dialogue;
+
+    public FmodServer()
+    {
+        _cache = new FmodEventCache(() => FmodStudioSystem);
+        _banks = new FmodBankManager(() => FmodStudioSystem);
+        _buses = new FmodBusManager(() => FmodStudioSystem);
+        _parameters = new FmodParameterManager(() => FmodStudioSystem);
+        _listeners = new FmodListenerManager(() => FmodStudioSystem);
+        _playback = new FmodPlaybackManager(
+            () => IsMixerSuspended,
+            _cache,
+            SpatialTracker,
+            _listeners
+        );
+        _dialogue = new FmodDialogueManager(
+            () => FmodStudioSystem,
+            () => CoreSystem,
+            _playback,
+            _banks,
+            _cache
+        );
+        _banks.Reloaded += EmitBanksReloaded;
+    }
+
+    public static FmodServer? Instance
+    {
+        get
+        {
+            if (_instance == null)
+            {
+                FmodDiagnostics.Log("FmodServer auto-initializing on-demand.");
+                FmodNativeLibraryResolver.EnsureRegistered();
+                _instance = new FmodServer();
+                _instance.Initialize();
+            }
+            else if (_instance._initState == InitState.NotInitialized)
+            {
+                _instance.Initialize();
+            }
+
+            return _instance;
+        }
+        private set => _instance = value;
+    }
+
+    public static bool HasInstance => _instance != null;
+
+    // Static Subsystem Domains
+    public static FmodBankManager Banks => Instance!._banks;
+    public static FmodBusManager Buses => Instance!._buses;
+    public static FmodParameterManager Parameters => Instance!._parameters;
+    public static FmodListenerManager Listeners => Instance!._listeners;
+    public static FmodPlaybackManager Playback => Instance!._playback;
+    public static FmodEventCache Cache => Instance!._cache;
+    public static FmodDialogueManager Dialogue => Instance!._dialogue;
+
+    public FmodDiagnostics Diagnostics { get; } = new();
+    internal FmodSpatialTracker SpatialTracker { get; } = new();
+
+    public FmodStudioSystem FmodStudioSystem { get; private set; } = null!;
+    public FmodSystem CoreSystem { get; private set; } = null!;
+    internal GodotFileSystem? FileSystem { get; private set; }
+
+    public bool IsInitialized => _initState == InitState.Success && FmodStudioSystem != null && !FmodStudioSystem.IsDisposed;
+    public bool IsNoSoundMode { get; private set; }
+    public bool IsMixerSuspended { get; private set; }
+
+    public bool AreBanksLoaded => Banks.AreMasterBanksLoaded;
+    public string BanksPath => Banks.BasePath;
+    public FmodDebugHud? DebugHud => Diagnostics.DebugHud;
+
+    public bool IsDebugOverlayEnabled
+    {
+        get => Diagnostics.IsDebugOverlayEnabled;
+        set => Diagnostics.IsDebugOverlayEnabled = value;
+    }
+
+    public static event Action? BanksReloaded;
+
+    private static void EmitBanksReloaded()
+    {
+        BanksReloaded?.Invoke();
+    }
+
+    public override void _EnterTree()
+    {
+        if (_instance != null && _instance != this)
+        {
+            if (_instance.GetParent() == null)
+            {
+                _instance.Cleanup();
+            }
+            else
+            {
+                QueueFree();
+                return;
+            }
+        }
+
+        _instance = this;
+        FmodNativeLibraryResolver.EnsureRegistered();
+
+        if (!Engine.IsEditorHint())
+        {
+            ProcessMode = ProcessModeEnum.Always;
+            Initialize();
+        }
+    }
+
+    public override void _ExitTree()
+    {
+        if (_instance != this) return;
+        Cleanup();
+        _instance = null;
+    }
+
+    public override void _Process(double delta)
+    {
+        Update(delta);
+    }
+
+    public override void _UnhandledKeyInput(InputEvent @event)
+    {
+        if (@event is not InputEventKey { Pressed: true, Echo: not true } keyEvent) return;
+        var actionName = FmodServerConfig.OverlayToggleAction;
+
+        if (!string.IsNullOrEmpty(actionName) && InputMap.HasAction(actionName) && keyEvent.IsActionPressed(actionName))
+        {
+            Diagnostics.ToggleDebugHud(this, (ScreenPosition)FmodServerConfig.OverlayPosition,
+                FmodServerConfig.OverlayFontSize);
+            GetViewport().SetInputAsHandled();
+        }
+        else if (string.IsNullOrEmpty(actionName) && keyEvent.Keycode == Key.F11)
+        {
+            Diagnostics.ToggleDebugHud(this, (ScreenPosition)FmodServerConfig.OverlayPosition,
+                FmodServerConfig.OverlayFontSize);
+            GetViewport().SetInputAsHandled();
+        }
+    }
+
+    public override void _Notification(int what)
+    {
+        switch ((long)what)
+        {
+            case NotificationPredelete:
+                if (_instance != this) return;
+                Cleanup();
+                _instance = null;
+                break;
+            case NotificationApplicationResumed:
+                if (FmodServerConfig.SuspendOnPause) ResumeMixer();
+                break;
+            case NotificationApplicationPaused:
+                if (FmodServerConfig.SuspendOnPause) SuspendMixer();
+                break;
+            case NotificationApplicationFocusIn:
+                if (FmodServerConfig.SuspendOnFocusLoss) ResumeMixer();
+                break;
+            case NotificationApplicationFocusOut:
+                if (FmodServerConfig.SuspendOnFocusLoss) SuspendMixer();
+                break;
+        }
+    }
+
+    public void SuspendMixer()
+    {
+        if (!IsInitialized || IsMixerSuspended) return;
+
+        try
+        {
+            CoreSystem.MixerSuspend();
+            IsMixerSuspended = true;
+            FmodDiagnostics.Log("FMOD Mixer suspended.");
+        }
+        catch (Exception ex)
+        {
+            FmodDiagnostics.LogError($"Failed to suspend FMOD Mixer: {ex.Message}");
+        }
+    }
+
+    public void ResumeMixer()
+    {
+        if (!IsInitialized || !IsMixerSuspended) return;
+
+        try
+        {
+            CoreSystem.MixerResume();
+            IsMixerSuspended = false;
+            FmodDiagnostics.Log("FMOD Mixer resumed.");
+        }
+        catch (Exception ex)
+        {
+            FmodDiagnostics.LogError($"Failed to resume FMOD Mixer: {ex.Message}");
+        }
+    }
+
+
+    public void Initialize()
+    {
+        if (_initState != InitState.NotInitialized) return;
+        _initState = InitState.Initializing;
+        FmodDiagnostics.Log("Initialize() started.");
+
+        // 1. Initialize Memory Pool
+        Diagnostics.InitializeMemoryPool(FmodServerConfig.MemoryPoolSizeMb);
+
+        // 2. Configure Debug/Logging
+        Diagnostics.InitializeDebug(FmodServerConfig.DebugLevel, FmodServerConfig.DebugMode,
+            FmodServerConfig.DebugFilePath);
+
+        try
+        {
+            FmodSystem.MemoryGetStats();
+        }
+        catch (FmodException) { }
+
+        try
+        {
+            FmodStudioSystem = new FmodStudioSystem();
+            CoreSystem = FmodStudioSystem.CoreSystem;
+
+            // Install Godot virtual file system bridge before initializing Studio
+            FileSystem = new GodotFileSystem();
+            CoreSystem.SetFileSystem(FileSystem);
+            FmodDiagnostics.Log("GodotFileSystem VFS bridge registered.");
+
+            // Register native error and memory callbacks safely
+            Diagnostics.InitializeErrorHandling(CoreSystem);
+        }
+        catch (Exception ex)
+        {
+            FmodDiagnostics.LogError($"Failed to create Studio/Core System wrappers: {ex.Message}");
+            _initState = InitState.Failed;
+            Cleanup();
+            return;
+        }
+
+        // 3. Configure DSP Buffer Settings
+        if (FmodServerConfig.DspBufferSize > 0 && FmodServerConfig.DspBufferCount > 0)
+            try
+            {
+                CoreSystem.DspBufferSize = ((uint)FmodServerConfig.DspBufferSize, FmodServerConfig.DspBufferCount);
+            }
+            catch (Exception ex)
+            {
+                FmodDiagnostics.LogError($"Failed to set DSP buffer size: {ex.Message}");
+            }
+
+        // 4. Configure Software Format
+        try
+        {
+            CoreSystem.SoftwareFormat = (FmodServerConfig.SampleRate, (Interop_Fmod.SpeakerMode)FmodServerConfig.SpeakerMode,
+                FmodServerConfig.RawSpeakersCount);
+        }
+        catch (Exception ex)
+        {
+            FmodDiagnostics.LogError($"Failed to set software format: {ex.Message}");
+        }
+
+        // 5. Load Configured Plugins
+        foreach (var plugin in FmodServerConfig.Plugins)
+        {
+            var absolutePath = FmodServerConfig.ResolvePluginPath(plugin);
+            if (string.IsNullOrEmpty(absolutePath)) continue;
+
+            try
+            {
+                CoreSystem.LoadPlugin(absolutePath);
+                FmodDiagnostics.Log($"Loaded plugin: {absolutePath}");
+            }
+            catch (Exception ex)
+            {
+                FmodDiagnostics.LogError($"Failed to load plugin {absolutePath}: {ex.Message}");
+            }
+        }
+
+        // 6. Setup Studio/Core Initialization Flags
+        var studioInitFlags = Interop_Fmod.Studio.InitFlags.Normal;
+        const Interop_Fmod.InitFlags coreInitFlags = Fmod.InitFlags.Normal | Fmod.InitFlags._3DRightHanded;
+
+        if (FmodServerConfig.IsLiveUpdateEnabled)
+            studioInitFlags |= Fmod.Studio.InitFlags.LiveUpdate;
+        if (FmodServerConfig.IsMemoryTrackingEnabled)
+            studioInitFlags |= Fmod.Studio.InitFlags.MemoryTracking;
+
+        // 7. Configure Advanced Settings (e.g. Bank Encryption Key)
+        var encryptionKey = Banks.EncryptionKey;
+        if (!string.IsNullOrEmpty(encryptionKey))
+        {
+            try
+            {
+                var advSettings = FmodStudioSystem.AdvancedSettings;
+                advSettings.EncryptionKey = encryptionKey;
+                FmodStudioSystem.AdvancedSettings = advSettings;
+                FmodDiagnostics.Log("Bank encryption key configured.");
+            }
+            catch (Exception ex)
+            {
+                FmodDiagnostics.LogError($"Failed to set bank encryption key: {ex.Message}");
+            }
+        }
+
+        // 8. Configure Output Type
+        if (FmodServerConfig.OutputType != 0)
+        {
+            try
+            {
+                var outputType = (Interop_Fmod.OutputType)FmodServerConfig.OutputType;
+                CoreSystem.Output = outputType;
+                if (outputType is Interop_Fmod.OutputType.NoSound or Interop_Fmod.OutputType.NoSoundNrt)
+                {
+                    IsNoSoundMode = true;
+                }
+                FmodDiagnostics.Log($"Audio output set to {outputType}.");
+            }
+            catch (Exception ex)
+            {
+                FmodDiagnostics.LogError($"Failed to set audio output: {ex.Message}");
+            }
+        }
+
+        // 9. Initialize Studio System (with fallbacks)
+        var initialized = false;
+        try
+        {
+            FmodStudioSystem.Initialize(
+                FmodServerConfig.ChannelCount,
+                studioInitFlags,
+                coreInitFlags,
+                IntPtr.Zero);
+            initialized = true;
+        }
+        catch (Exception ex)
+        {
+            if ((studioInitFlags & Fmod.Studio.InitFlags.LiveUpdate) != 0)
+            {
+                FmodDiagnostics.LogWarning(
+                    $"StudioSystem.Initialize failed with LiveUpdate enabled ({ex.Message}). Retrying with LiveUpdate disabled...");
+                studioInitFlags &= ~Fmod.Studio.InitFlags.LiveUpdate;
+                try
+                {
+                    FmodStudioSystem.Initialize(
+                        FmodServerConfig.ChannelCount,
+                        studioInitFlags,
+                        coreInitFlags,
+                        IntPtr.Zero);
+                    initialized = true;
+                }
+                catch (Exception retryEx)
+                {
+                    ex = retryEx;
+                }
+            }
+
+            if (!initialized)
+            {
+                FmodDiagnostics.LogWarning(
+                    $"Audio output initialization failed ({ex.Message}). Falling back to OutputType.NoSound...");
+                try
+                {
+                    CoreSystem.Output = Fmod.OutputType.NoSound;
+                    IsNoSoundMode = true;
+                    FmodStudioSystem.Initialize(
+                        FmodServerConfig.ChannelCount,
+                        studioInitFlags,
+                        coreInitFlags,
+                        IntPtr.Zero);
+                    initialized = true;
+                    FmodDiagnostics.Log("Initialized successfully in NoSound fallback mode.");
+                }
+                catch (Exception finalEx)
+                {
+                    FmodDiagnostics.LogError(
+                        $"Failed to initialize Studio System even with NoSound fallback: {finalEx.Message}");
+                    _initState = InitState.Failed;
+                    Cleanup();
+                    return;
+                }
+            }
+        }
+
+        // 8. Configure 3D Global Settings
+        try
+        {
+            CoreSystem.Settings3D = (FmodServerConfig.DopplerScale, FmodServerConfig.DistanceFactor,
+                FmodServerConfig.RolloffScale);
+        }
+        catch (Exception ex)
+        {
+            FmodDiagnostics.LogError($"Failed to set 3D settings: {ex.Message}");
+        }
+
+        _initState = InitState.Success;
+        FmodDiagnostics.Log("Initialized successfully.");
+
+        Diagnostics.RegisterMonitors(
+            () => Diagnostics.GetTotalCpuUsage(CoreSystem),
+            () => Diagnostics.GetAudioThreadCpuUsage(CoreSystem)
+        );
+
+        if (Engine.IsEditorHint())
+        {
+            Banks.LoadAllBanks();
+            EmitBanksReloaded();
+        }
+        else
+        {
+            Banks.LoadMasterBanks();
+
+            var shouldShowOverlay = FmodServerConfig.OverlayMode switch
+            {
+                1 => true,
+                2 => OS.IsDebugBuild(),
+                _ => false
+            };
+
+            if (shouldShowOverlay)
+                Diagnostics.ShowDebugHud(this, (ScreenPosition)FmodServerConfig.OverlayPosition,
+                    FmodServerConfig.OverlayFontSize);
+        }
+
+        Diagnostics.ProcessPendingLogs();
+    }
+
+    public void Cleanup()
+    {
+        if (_initState != InitState.Success && _initState != InitState.Failed) return;
+
+        if (IsMixerSuspended) ResumeMixer();
+
+        Diagnostics.Cleanup();
+        SpatialTracker.Clear();
+        Banks.Clear();
+        _cache.Clear();
+        Buses.Clear();
+        Listeners.Clear();
+        _dialogue.Cleanup();
+
+        if (FmodStudioSystem is { IsDisposed: false })
+        {
+            try
+            {
+                FmodStudioSystem.UnloadAll();
+                FmodStudioSystem.FlushCommands();
+                FmodStudioSystem.Update();
+            }
+            catch (FmodException) { }
+
+            FmodStudioSystem.Dispose();
+            FmodStudioSystem = null!;
+            CoreSystem = null!;
+        }
+
+        if (FileSystem != null)
+        {
+            FileSystem.Dispose();
+            FileSystem = null;
+        }
+
+        _initState = InitState.NotInitialized;
+        IsNoSoundMode = false;
+
+        Diagnostics.FreeMemoryPool();
+
+        FmodDiagnostics.Log("Cleanup completed.");
+    }
+
+    public void RefreshBanks()
+    {
+        Cleanup();
+        Initialize();
+        EmitBanksReloaded();
+    }
+
+    public static void Shutdown()
+    {
+        if (_instance == null) return;
+        _instance.Cleanup();
+        _instance = null;
+        FmodDiagnostics.Log("FmodServer shut down.");
+    }
+
+    public void Update(double delta = 0.0)
+    {
+        Diagnostics.ProcessPendingLogs();
+
+        if (IsMixerSuspended || !IsInitialized) return;
+
+        // 1. Process 3D & 2D spatial tracking
+        SpatialTracker.Update(delta, FmodServerConfig.PixelsPerMeter);
+
+        // 2. Process deferred unloads and async bank loads
+        var loadedBanks = new List<string>();
+        Banks.Update(() => _cache.Clear(), loadedBanks);
+
+        // 3. Emit bank loaded signals
+        foreach (var rawPath in loadedBanks) EmitSignal(SignalName.BankLoaded, rawPath);
+
+        // 4. Update Studio System
+        try
+        {
+            FmodStudioSystem.Update();
+        }
+        catch (Exception ex)
+        {
+            FmodDiagnostics.LogError($"StudioSystem.Update failed: {ex.Message}");
+        }
+
+        // 5. Process deferred dialogue timeline markers on main thread
+        _dialogue.Update(delta);
+
+        Diagnostics.ProcessPendingLogs();
+    }
+
+    private enum InitState
+    {
+        NotInitialized,
+        Initializing,
+        Success,
+        Failed
+    }
+}

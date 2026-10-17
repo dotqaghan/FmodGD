@@ -1,0 +1,26 @@
+# Godot 4+
+.godot/
+*.translation
+
+# .NET / Mono
+/[Bb]in/
+[Oo]bj/
+*.user
+*.DotSettings.user
+*.sln.DotSettings.user
+*.userprefs
+*.pidb
+*.suo
+*.ide/
+.vs/
+.idea/
+.idea*/
+.vscode/
+
+# Build and crash logs
+*.log
+godot_run.log
+
+# OS
+.DS_Store
+Thumbs.db
