@@ -558,12 +558,47 @@ public class FmodDsp : FmodResource
     #region Channel format
 
     /// <summary>
+    ///     Gets or sets the PCM input format this DSP is to receive when processing.
+    /// </summary>
+    /// <remarks>
+    ///     This is the modern FMOD 2.04+ API which omits <see cref="Fmod.ChannelMask" />.
+    /// </remarks>
+    /// <seealso cref="GetOutputChannelFormat(int, Fmod.SpeakerMode)" />
+    public (int InChannels, Fmod.SpeakerMode InMode) InputChannelFormat
+    {
+        get => GetInputChannelFormat();
+        set => SetInputChannelFormat(value.InChannels, value.InMode);
+    }
+
+    private void SetInputChannelFormat(int inChannels, Fmod.SpeakerMode inMode)
+    {
+        ThrowIfDisposed();
+        var result = _handle.SetInputChannelFormat(inChannels, inMode);
+        FmodException.ThrowIfFailed(result);
+    }
+
+    private (int InChannels, Fmod.SpeakerMode InMode) GetInputChannelFormat()
+    {
+        ThrowIfDisposed();
+        int inChannels;
+        Fmod.SpeakerMode inMode;
+        unsafe
+        {
+            var result = _handle.GetInputChannelFormat(&inChannels, &inMode);
+            FmodException.ThrowIfFailed(result);
+        }
+
+        return (inChannels, inMode);
+    }
+
+    /// <summary>
     ///     The PCM input format this DSP is to receive when processing.
     /// </summary>
     /// <remarks>
     ///     Setting the format forces the DSP unit to process at that format, mixing if necessary.
     /// </remarks>
-    /// <seealso cref="GetOutputChannelFormat" />
+    /// <seealso cref="GetOutputChannelFormat(Fmod.ChannelMask, int, Fmod.SpeakerMode)" />
+    [Obsolete("ChannelMask has been removed from DSP channel format in FMOD 2.04+. Use InputChannelFormat instead.")]
     public (Fmod.ChannelMask ChannelMask, int NumChannels, Fmod.SpeakerMode SourceSpeakerMode) ChannelFormat
     {
         get => GetChannelFormat();
@@ -595,6 +630,34 @@ public class FmodDsp : FmodResource
     /// <summary>
     ///     Retrieves the output format this DSP produces when processing based on the input specified.
     /// </summary>
+    /// <param name="inChannels">
+    ///     Number of input channels.
+    /// </param>
+    /// <param name="inSpeakerMode">
+    ///     Speaker mode of input signal. (<see cref="Fmod.SpeakerMode" />)
+    /// </param>
+    /// <returns>
+    ///     A tuple containing the number of output channels and output speaker mode.
+    /// </returns>
+    public (int OutChannels, Fmod.SpeakerMode OutSpeakerMode) GetOutputChannelFormat(
+        int inChannels, Fmod.SpeakerMode inSpeakerMode)
+    {
+        ThrowIfDisposed();
+        int outChannels;
+        Fmod.SpeakerMode outSpeakerMode;
+        unsafe
+        {
+            var result = _handle.GetOutputChannelFormat(inChannels, inSpeakerMode, &outChannels,
+                &outSpeakerMode);
+            FmodException.ThrowIfFailed(result);
+        }
+
+        return (outChannels, outSpeakerMode);
+    }
+
+    /// <summary>
+    ///     Retrieves the output format this DSP produces when processing based on the input specified.
+    /// </summary>
     /// <param name="inMask">
     ///     Channel mask of input signal. (<see cref="Fmod.ChannelMask" />)
     /// </param>
@@ -608,6 +671,7 @@ public class FmodDsp : FmodResource
     ///     A tuple containing the output channel mask, number of output channels, and output speaker mode.
     /// </returns>
     /// <seealso cref="ChannelFormat" />
+    [Obsolete("ChannelMask has been removed from DSP channel format in FMOD 2.04+. Use GetOutputChannelFormat(int, SpeakerMode) instead.")]
     public (Fmod.ChannelMask OutMask, int OutChannels, Fmod.SpeakerMode OutSpeakerMode) GetOutputChannelFormat(
         Fmod.ChannelMask inMask, int inChannels, Fmod.SpeakerMode inSpeakerMode)
     {
@@ -1000,7 +1064,9 @@ public class FmodDsp : FmodResource
     /// </param>
     /// <remarks>
     ///     Win32 only. Used primarily for VST and other third-party plugin configuration dialogs.
+    ///     Note: Removed in FMOD 2.04+. Will return ErrUnsupported on FMOD 2.04+.
     /// </remarks>
+    [Obsolete("Removed in FMOD 2.04+. Will return ErrUnsupported on FMOD 2.04+.")]
     public unsafe void ShowConfigDialog(IntPtr hwnd, bool show)
     {
         ThrowIfDisposed();

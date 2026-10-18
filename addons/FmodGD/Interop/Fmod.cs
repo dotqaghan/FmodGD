@@ -13,8 +13,8 @@ public static unsafe partial class Fmod {
   // 0xaaaabbcc -> aaaa = product version, bb = major version, cc = minor
   // version.
 
-  public const uint Version = 0x00020314;
-  public const int BuildNumber = 164239;
+  public const uint Version = 0x00020400;
+  public const int BuildNumber = 168298;
 
   // Preset for FMOD_REVERB_PROPERTIES
 
@@ -78,13 +78,14 @@ public static unsafe partial class Fmod {
 
   // DSP Constants
 
-  public const int PluginSdkVersion = 110;
+  public const int PluginSdkVersion = 204;
   public const int DspGetParamValueStrLength = 32;
+  public const uint DspCooldownInFinite = 0xFFFFFFFF;
 
   // Output constants
 
   public const int OutputPluginVersion = 5;
-  public readonly unsafe struct System : IEquatable<System> {
+  public readonly unsafe partial struct System : IEquatable<System> {
     public readonly void *Handle;
     public System(void *handle) => Handle = handle;
     public bool Equals(System other) => Handle == other.Handle;
@@ -450,7 +451,7 @@ public static unsafe partial class Fmod {
     public Result AttachChannelGroupToPort(PortType portType,
                                            PortIndex portIndex,
                                            ChannelGroup channelGroup,
-                                           bool passThru) {
+                                           bool passThru = false) {
       return SystemAttachChannelGroupToPort(this, portType, portIndex,
                                             channelGroup, passThru ? 1 : 0);
     }
@@ -562,7 +563,7 @@ public static unsafe partial class Fmod {
     }
   }
 
-  public readonly unsafe struct Sound : IEquatable<Sound> {
+  public readonly unsafe partial struct Sound : IEquatable<Sound> {
     public readonly void *Handle;
     public Sound(void *handle) => Handle = handle;
     public bool Equals(Sound other) => Handle == other.Handle;
@@ -775,7 +776,8 @@ public static unsafe partial class Fmod {
     }
   }
 
-  public readonly unsafe struct ChannelControl : IEquatable<ChannelControl> {
+  public readonly unsafe partial struct ChannelControl
+      : IEquatable<ChannelControl> {
     public readonly void *Handle;
     public ChannelControl(void *handle) => Handle = handle;
     public bool Equals(ChannelControl other) => Handle == other.Handle;
@@ -925,7 +927,7 @@ public static unsafe partial class Fmod {
     }
 
     public Result SetDelay(ulong dspClockStart, ulong dspClockEnd,
-                           bool stopChannels) {
+                           bool stopChannels = true) {
       return ChannelSetDelay(this, dspClockStart, dspClockEnd,
                              stopChannels ? 1 : 0);
     }
@@ -1098,7 +1100,7 @@ public static unsafe partial class Fmod {
         new ChannelGroup(control.Handle);
   }
 
-  public readonly unsafe struct Channel : IEquatable<Channel> {
+  public readonly unsafe partial struct Channel : IEquatable<Channel> {
     public readonly void *Handle;
     public Channel(void *handle) => Handle = handle;
     public bool Equals(Channel other) => Handle == other.Handle;
@@ -1316,7 +1318,7 @@ public static unsafe partial class Fmod {
     }
 
     public Result SetDelay(ulong dspClockStart, ulong dspClockEnd,
-                           bool stopChannels) {
+                           bool stopChannels = true) {
       return ChannelSetDelay(this, dspClockStart, dspClockEnd,
                              stopChannels ? 1 : 0);
     }
@@ -1480,7 +1482,8 @@ public static unsafe partial class Fmod {
     }
   }
 
-  public readonly unsafe struct ChannelGroup : IEquatable<ChannelGroup> {
+  public readonly unsafe partial struct ChannelGroup
+      : IEquatable<ChannelGroup> {
     public readonly void *Handle;
     public ChannelGroup(void *handle) => Handle = handle;
     public bool Equals(ChannelGroup other) => Handle == other.Handle;
@@ -1670,7 +1673,7 @@ public static unsafe partial class Fmod {
     }
 
     public Result SetDelay(ulong dspClockStart, ulong dspClockEnd,
-                           bool stopChannels) {
+                           bool stopChannels = true) {
       return ChannelGroupSetDelay(this, dspClockStart, dspClockEnd,
                                   stopChannels ? 1 : 0);
     }
@@ -1837,7 +1840,7 @@ public static unsafe partial class Fmod {
     }
   }
 
-  public readonly unsafe struct SoundGroup : IEquatable<SoundGroup> {
+  public readonly unsafe partial struct SoundGroup : IEquatable<SoundGroup> {
     public readonly void *Handle;
     public SoundGroup(void *handle) => Handle = handle;
     public bool Equals(SoundGroup other) => Handle == other.Handle;
@@ -1922,7 +1925,7 @@ public static unsafe partial class Fmod {
     }
   }
 
-  public readonly unsafe struct Reverb3D : IEquatable<Reverb3D> {
+  public readonly unsafe partial struct Reverb3D : IEquatable<Reverb3D> {
     public readonly void *Handle;
     public Reverb3D(void *handle) => Handle = handle;
     public bool Equals(Reverb3D other) => Handle == other.Handle;
@@ -1979,7 +1982,7 @@ public static unsafe partial class Fmod {
     }
   }
 
-  public readonly unsafe struct Dsp : IEquatable<Dsp> {
+  public readonly unsafe partial struct Dsp : IEquatable<Dsp> {
     public readonly void *Handle;
     public Dsp(void *handle) => Handle = handle;
     public bool Equals(Dsp other) => Handle == other.Handle;
@@ -2068,24 +2071,19 @@ public static unsafe partial class Fmod {
       return DspGetWetDryMix(this, preWet, postWet, dry);
     }
 
-    public Result SetChannelFormat(ChannelMask channelMask, int numChannels,
-                                   SpeakerMode sourceSpeakerMode) {
-      return DspSetChannelFormat(this, channelMask, numChannels,
-                                 sourceSpeakerMode);
+    public Result SetInputChannelFormat(int inChannels, SpeakerMode inMode) {
+      return DspSetInputChannelFormat(this, inChannels, inMode);
     }
 
-    public Result GetChannelFormat(ChannelMask *channelMask, int *numChannels,
-                                   SpeakerMode *sourceSpeakerMode) {
-      return DspGetChannelFormat(this, channelMask, numChannels,
-                                 sourceSpeakerMode);
+    public Result GetInputChannelFormat(int *inChannels, SpeakerMode *inMode) {
+      return DspGetInputChannelFormat(this, inChannels, inMode);
     }
 
-    public Result GetOutputChannelFormat(ChannelMask inMask, int inChannels,
-                                         SpeakerMode inSpeakerMode,
-                                         ChannelMask *outMask, int *outChannels,
-                                         SpeakerMode *outSpeakerMode) {
-      return DspGetOutputChannelFormat(this, inMask, inChannels, inSpeakerMode,
-                                       outMask, outChannels, outSpeakerMode);
+    public Result GetOutputChannelFormat(int inChannels, SpeakerMode inMode,
+                                         int *outChannels,
+                                         SpeakerMode *outMode) {
+      return DspGetOutputChannelFormat(this, inChannels, inMode, outChannels,
+                                       outMode);
     }
 
     public Result Reset() { return DspReset(this); }
@@ -2152,16 +2150,11 @@ public static unsafe partial class Fmod {
       return DspGetDataParameterIndex(this, dataType, index);
     }
 
-    public Result ShowConfigDialog(void *hwnd, bool show) {
-      return DspShowConfigDialog(this, hwnd, show ? 1 : 0);
-    }
-
     // DSP attributes.
 
     public Result GetInfo(sbyte *name, uint *version, int *channels,
-                          int *configWidth, int *configHeight) {
-      return DspGetInfo(this, name, version, channels, configWidth,
-                        configHeight);
+                          DspMode *mode) {
+      return DspGetInfo(this, name, version, channels, mode);
     }
 
     public Result GetType(DspType *type) { return DspGetType(this, type); }
@@ -2211,9 +2204,47 @@ public static unsafe partial class Fmod {
     public Result GetCpuUsage(uint *exclusive, uint *inclusive) {
       return DspGetCpuUsage(this, exclusive, inclusive);
     }
+
+    // Backward compatibility with FMOD < 2.04
+    public Result SetChannelFormat(ChannelMask channelMask, int numChannels,
+                                   SpeakerMode sourceSpeakerMode) {
+      return SetInputChannelFormat(numChannels, sourceSpeakerMode);
+    }
+
+    public Result GetChannelFormat(ChannelMask *channelMask, int *numChannels,
+                                   SpeakerMode *sourceSpeakerMode) {
+      if (channelMask != null)
+        *channelMask = ChannelMask.Stereo;
+      return GetInputChannelFormat(numChannels, sourceSpeakerMode);
+    }
+
+    public Result GetOutputChannelFormat(ChannelMask inMask, int inChannels,
+                                         SpeakerMode inSpeakerMode,
+                                         ChannelMask *outMask, int *outChannels,
+                                         SpeakerMode *outSpeakerMode) {
+      if (outMask != null)
+        *outMask = ChannelMask.Stereo;
+      return GetOutputChannelFormat(inChannels, inSpeakerMode, outChannels,
+                                    outSpeakerMode);
+    }
+
+    public Result GetInfo(sbyte *name, uint *version, int *channels,
+                          int *configWidth, int *configHeight) {
+      if (configWidth != null)
+        *configWidth = 0;
+      if (configHeight != null)
+        *configHeight = 0;
+      DspMode mode;
+      return GetInfo(name, version, channels, &mode);
+    }
+
+    public Result ShowConfigDialog(void *hwnd, bool show) {
+      return Result.ErrUnsupported;
+    }
   }
 
-  public readonly unsafe struct DspConnection : IEquatable<DspConnection> {
+  public readonly unsafe partial struct DspConnection
+      : IEquatable<DspConnection> {
     public readonly void *Handle;
     public DspConnection(void *handle) => Handle = handle;
     public bool Equals(DspConnection other) => Handle == other.Handle;
@@ -2270,7 +2301,7 @@ public static unsafe partial class Fmod {
     }
   }
 
-  public readonly unsafe struct Polygon : IEquatable<Polygon> {
+  public readonly unsafe partial struct Polygon : IEquatable<Polygon> {
     public readonly void *Handle;
     public Polygon(void *handle) => Handle = handle;
     public bool Equals(Polygon other) => Handle == other.Handle;
@@ -2283,7 +2314,7 @@ public static unsafe partial class Fmod {
     operator !=(Polygon left, Polygon right) => left.Handle != right.Handle;
   }
 
-  public readonly unsafe struct Geometry : IEquatable<Geometry> {
+  public readonly unsafe partial struct Geometry : IEquatable<Geometry> {
     public readonly void *Handle;
     public Geometry(void *handle) => Handle = handle;
     public bool Equals(Geometry other) => Handle == other.Handle;
@@ -2398,7 +2429,7 @@ public static unsafe partial class Fmod {
     }
   }
 
-  public readonly unsafe struct SyncPoint : IEquatable<SyncPoint> {
+  public readonly unsafe partial struct SyncPoint : IEquatable<SyncPoint> {
     public readonly void *Handle;
     public SyncPoint(void *handle) => Handle = handle;
     public bool Equals(SyncPoint other) => Handle == other.Handle;
@@ -2464,8 +2495,6 @@ public static unsafe partial class Fmod {
     Normal = 0x00000000,
 
     StreamFromUpdate = 0x00000001,
-
-    MixFromUpdate = 0x00000002,
 
     _3DRightHanded = 0x00000004,
 
@@ -3082,11 +3111,13 @@ public static unsafe partial class Fmod {
 
     AudioWorklet = 19,
 
-    Phase = 20,
+    Audioworkletp = 20,
 
-    Ohaudio = 21,
+    Phase = 21,
 
-    Max = 22,
+    Ohaudio = 22,
+
+    Max = 23,
 
     ForceInt = 65536,
 
@@ -3236,15 +3267,13 @@ public static unsafe partial class Fmod {
 
     Vorbis = 20,
 
-    MediaFoundation = 21,
+    MediaCodec = 21,
 
-    MediaCodec = 22,
+    Fadpcm = 22,
 
-    Fadpcm = 23,
+    Opus = 23,
 
-    Opus = 24,
-
-    Max = 25,
+    Max = 24,
 
     ForceInt = 65536,
 
@@ -3779,6 +3808,8 @@ public static unsafe partial class Fmod {
     public int NonBlockThreadId;
 
     public Guid *FsbGuid;
+
+    public DspResampler ResamplerMethod;
   }
 
   [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Ansi)]
@@ -4346,6 +4377,8 @@ public static unsafe partial class Fmod {
 
     CResponseData = 27,
 
+    LegacyMode = 28,
+
   }
 
   public enum DspMultiBandDynamicsModeType : int {
@@ -4358,6 +4391,13 @@ public static unsafe partial class Fmod {
     ExpandUp = 3,
 
     ExpandDown = 4,
+
+  }
+
+  public enum DspMultiBandDynamicsLegacyModeType : int {
+    Latest = 0,
+
+    _20300 = 1,
 
   }
 
@@ -4934,10 +4974,10 @@ public static unsafe partial class Fmod {
 
   }
 
-  public enum DspProcessOperation : int {
-    Perform = 0,
+  public enum DspMode : int {
+    Filter = 0,
 
-    Query = 1,
+    Generator = 1,
 
   }
 
@@ -5009,25 +5049,14 @@ public static unsafe partial class Fmod {
   public unsafe delegate Result DspResetCallback(DspState *dspState);
 
   [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-  public unsafe delegate Result DspReadCallback(DspState *dspState,
-                                                float *inBuffer,
-                                                float *outBuffer, uint length,
-                                                int inChannels,
-                                                int *outChannels);
-
-  [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-  public unsafe delegate Result DspProcessCallback(
-      DspState *dspState, uint length, DspBufferArray *inBufferArray,
-      DspBufferArray *outBufferArray, int inputsIdle, DspProcessOperation op);
+  public unsafe delegate Result DspProcessCallback(DspState *dspState,
+                                                   uint length,
+                                                   DspBuffer *inBuffer,
+                                                   DspBuffer *outBuffer);
 
   [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
   public unsafe delegate Result DspSetPositionCallback(DspState *dspState,
                                                        uint pos);
-
-  [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-  public unsafe delegate Result DspShouldiprocessCallback(
-      DspState *dspState, int inputsIdle, uint length, ChannelMask inMask,
-      int inChannels, SpeakerMode speakerMode);
 
   [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
   public unsafe delegate Result DspSetParamFloatCallback(DspState *dspState,
@@ -5125,6 +5154,27 @@ public static unsafe partial class Fmod {
                                                    void **userData);
 
   [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+  public unsafe delegate Result DspGetIdleTimeFunc(DspState *dspState,
+                                                   uint *idleTime);
+
+  [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+  public unsafe delegate Result DspSetCooldownFunc(DspState *dspState,
+                                                   uint cooldown);
+
+  [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+  public unsafe delegate Result DspSetBypassFunc(DspState *dspState,
+                                                 int bypass);
+
+  [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+  public unsafe delegate Result DspSetSilenceFunc(DspState *dspState,
+                                                  int silence);
+
+  [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+  public unsafe delegate Result DspSetOutputFormatFunc(DspState *dspState,
+                                                       int channels,
+                                                       SpeakerMode speakerMode);
+
+  [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
   public unsafe delegate Result DspDftFftRealFunc(DspState *dspState, int size,
                                                   float *signal, Complex *dft,
                                                   float *window, int signalhop);
@@ -5172,14 +5222,10 @@ public static unsafe partial class Fmod {
   // DSP Structures
 
   [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Ansi)]
-  public unsafe partial struct DspBufferArray {
-    public int NumBuffers;
+  public unsafe partial struct DspBuffer {
+    public int NumChannels;
 
-    public int *BufferNumChannels;
-
-    public ChannelMask *BufferChannelMask;
-
-    public float **Buffers;
+    public float *Buffer;
 
     public SpeakerMode SpeakerMode;
   }
@@ -5192,22 +5238,6 @@ public static unsafe partial class Fmod {
   }
 
   [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Ansi)]
-  public unsafe partial struct DspParameterFloatMappingPiecewiseLinear {
-    public int NumPoints;
-
-    public float *PointParamValues;
-
-    public float *PointPositions;
-  }
-
-  [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Ansi)]
-  public unsafe partial struct DspParameterFloatMapping {
-    public DspParameterFloatMappingType Type;
-
-    public DspParameterFloatMappingPiecewiseLinear PiecewiseLinearMapping;
-  }
-
-  [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Ansi)]
   public unsafe partial struct DspParameterDescFloat {
     public float Min;
 
@@ -5215,7 +5245,13 @@ public static unsafe partial class Fmod {
 
     public float DefaultVal;
 
-    public DspParameterFloatMapping Mapping;
+    public DspParameterFloatMappingType MappingType;
+
+    public int MappingPiecewiseLinearNumPoints;
+
+    public float *MappingPiecewiseLinearPointParamValues;
+
+    public float *MappingPiecewiseLinearPointPositions;
   }
 
   [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Ansi)]
@@ -5374,9 +5410,13 @@ public static unsafe partial class Fmod {
 
     public uint Version;
 
-    public int NumInputBuffers;
+    public DspMode Mode;
 
-    public int NumOutputBuffers;
+    public uint DefaultCooldown;
+
+    public int InChannels;
+
+    public int OutChannels;
 
     public delegate *unmanaged[Cdecl]<DspState *, Result> Create;
 
@@ -5384,12 +5424,8 @@ public static unsafe partial class Fmod {
 
     public delegate *unmanaged[Cdecl]<DspState *, Result> Reset;
 
-    public delegate *unmanaged[Cdecl]<DspState *, float *, float *, uint, int,
-                                      int *, Result> Read;
-
-    public delegate
-        *unmanaged[Cdecl]<DspState *, uint, DspBufferArray *, DspBufferArray *,
-                          int, DspProcessOperation, Result> Process;
+    public delegate *unmanaged[Cdecl]<DspState *, uint, DspBuffer *,
+                                      DspBuffer *, Result> Process;
 
     public delegate *unmanaged[Cdecl]<DspState *, uint, Result> SetPosition;
 
@@ -5420,9 +5456,6 @@ public static unsafe partial class Fmod {
 
     public delegate *unmanaged[Cdecl]<DspState *, int, void **, uint *, sbyte *,
                                       Result> GetParameterData;
-
-    public delegate *unmanaged[Cdecl]<DspState *, int, uint, ChannelMask, int,
-                                      SpeakerMode, Result> Shouldiprocess;
 
     public void *UserData;
 
@@ -5498,6 +5531,17 @@ public static unsafe partial class Fmod {
         *unmanaged[Cdecl]<DebugFlags, sbyte *, int, sbyte *, sbyte *, void> Log;
 
     public delegate *unmanaged[Cdecl]<DspState *, void **, Result> GetUserData;
+
+    public delegate *unmanaged[Cdecl]<DspState *, uint *, Result> GetIdleTime;
+
+    public delegate *unmanaged[Cdecl]<DspState *, uint, Result> SetCooldown;
+
+    public delegate *unmanaged[Cdecl]<DspState *, int, Result> SetBypass;
+
+    public delegate *unmanaged[Cdecl]<DspState *, int, Result> SetSilence;
+
+    public delegate
+        *unmanaged[Cdecl]<DspState *, int, SpeakerMode, Result> SetOutputFormat;
   }
 
   [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Ansi)]
@@ -7589,25 +7633,24 @@ public static unsafe partial class Fmod {
   internal static partial Result DspGetWetDryMix(Dsp dsp, float *preWet,
                                                  float *postWet, float *dry);
 
-  [LibraryImport(DllName, EntryPoint = "FMOD5_DSP_SetChannelFormat")]
+  [LibraryImport(DllName, EntryPoint = "FMOD5_DSP_SetInputChannelFormat")]
   [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
-  internal static partial
-      Result DspSetChannelFormat(Dsp dsp, ChannelMask channelMask,
-                                 int numChannels,
-                                 SpeakerMode sourceSpeakerMode);
+  internal static partial Result DspSetInputChannelFormat(Dsp dsp,
+                                                          int inChannels,
+                                                          SpeakerMode inMode);
 
-  [LibraryImport(DllName, EntryPoint = "FMOD5_DSP_GetChannelFormat")]
+  [LibraryImport(DllName, EntryPoint = "FMOD5_DSP_GetInputChannelFormat")]
   [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
-  internal static partial
-      Result DspGetChannelFormat(Dsp dsp, ChannelMask *channelMask,
-                                 int *numChannels,
-                                 SpeakerMode *sourceSpeakerMode);
+  internal static partial Result DspGetInputChannelFormat(Dsp dsp,
+                                                          int *inChannels,
+                                                          SpeakerMode *inMode);
 
   [LibraryImport(DllName, EntryPoint = "FMOD5_DSP_GetOutputChannelFormat")]
   [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
-  internal static partial Result DspGetOutputChannelFormat(
-      Dsp dsp, ChannelMask inMask, int inChannels, SpeakerMode inSpeakerMode,
-      ChannelMask *outMask, int *outChannels, SpeakerMode *outSpeakerMode);
+  internal static partial
+      Result DspGetOutputChannelFormat(Dsp dsp, int inChannels,
+                                       SpeakerMode inMode, int *outChannels,
+                                       SpeakerMode *outMode);
 
   [LibraryImport(DllName, EntryPoint = "FMOD5_DSP_Reset")]
   [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
@@ -7682,18 +7725,12 @@ public static unsafe partial class Fmod {
   internal static partial Result DspGetDataParameterIndex(Dsp dsp, int dataType,
                                                           int *index);
 
-  [LibraryImport(DllName, EntryPoint = "FMOD5_DSP_ShowConfigDialog")]
-  [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
-  internal static partial Result DspShowConfigDialog(Dsp dsp, void *hwnd,
-                                                     int show);
-
   // DSP attributes.
 
   [LibraryImport(DllName, EntryPoint = "FMOD5_DSP_GetInfo")]
   [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
   internal static partial Result DspGetInfo(Dsp dsp, sbyte *name, uint *version,
-                                            int *channels, int *configWidth,
-                                            int *configHeight);
+                                            int *channels, DspMode *mode);
 
   [LibraryImport(DllName, EntryPoint = "FMOD5_DSP_GetType")]
   [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
@@ -7977,7 +8014,7 @@ public static unsafe partial class Fmod {
       Result.ErrDma => "DMA Failure.  See debug output for more information.",
       Result.ErrDspConnection =>
           "DSP connection error.  Connection possibly caused a cyclic " +
-          "dependency or connected dsps with incompatible buffer counts.",
+          "dependency or connected dsps with incompatible process modes.",
       Result.ErrDspDontProcess =>
           "DSP return code from a DSP process query callback.  Tells mixer " +
           "not to call the process callback and therefore not consume CPU.  " +
@@ -8060,7 +8097,7 @@ public static unsafe partial class Fmod {
       Result.ErrNetWouldBlock =>
           "Operation on a non-blocking socket could not complete immediately.",
       Result.ErrNotReady => "Operation could not be performed because " +
-                            "specified sound/DSP connection is not ready.",
+                            "specified resource is not ready.",
       Result.ErrOutputAllocated =>
           "Error initializing output device, but more specifically, the " +
           "output device is already in use and cannot be reused.",

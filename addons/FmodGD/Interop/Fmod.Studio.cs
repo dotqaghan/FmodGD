@@ -17,7 +17,7 @@ public static unsafe partial class Fmod {
 
     // FMOD Studio types.
 
-    public readonly unsafe struct System : IEquatable<System> {
+    public readonly unsafe partial struct System : IEquatable<System> {
       public readonly void *Handle;
       public System(void *handle) => Handle = handle;
       public bool Equals(System other) => Handle == other.Handle;
@@ -141,18 +141,19 @@ public static unsafe partial class Fmod {
       }
 
       public Result SetParameterById(ParameterId id, float value,
-                                     bool ignoreSeekSpeed) {
+                                     bool ignoreSeekSpeed = false) {
         return SystemSetParameterById(this, id, value, ignoreSeekSpeed ? 1 : 0);
       }
 
       public Result SetParameterByIdWithLabel(ParameterId id, sbyte *label,
-                                              bool ignoreSeekSpeed) {
+                                              bool ignoreSeekSpeed = false) {
         return SystemSetParameterByIdWithLabel(this, id, label,
                                                ignoreSeekSpeed ? 1 : 0);
       }
 
       public Result SetParametersByIds(ParameterId *ids, float *values,
-                                       int count, bool ignoreSeekSpeed) {
+                                       int count,
+                                       bool ignoreSeekSpeed = false) {
         return SystemSetParametersByIds(this, ids, values, count,
                                         ignoreSeekSpeed ? 1 : 0);
       }
@@ -163,13 +164,13 @@ public static unsafe partial class Fmod {
       }
 
       public Result SetParameterByName(sbyte *name, float value,
-                                       bool ignoreSeekSpeed) {
+                                       bool ignoreSeekSpeed = false) {
         return SystemSetParameterByName(this, name, value,
                                         ignoreSeekSpeed ? 1 : 0);
       }
 
       public Result SetParameterByNameWithLabel(sbyte *name, sbyte *label,
-                                                bool ignoreSeekSpeed) {
+                                                bool ignoreSeekSpeed = false) {
         return SystemSetParameterByNameWithLabel(this, name, label,
                                                  ignoreSeekSpeed ? 1 : 0);
       }
@@ -316,7 +317,7 @@ public static unsafe partial class Fmod {
       }
     }
 
-    public readonly unsafe struct EventDescription
+    public readonly unsafe partial struct EventDescription
         : IEquatable<EventDescription> {
       public readonly void *Handle;
       public EventDescription(void *handle) => Handle = handle;
@@ -404,8 +405,10 @@ public static unsafe partial class Fmod {
         return EventDescriptionGetLength(this, length);
       }
 
-      public Result GetMinMaxDistance(float *min, float *max) {
-        return EventDescriptionGetMinMaxDistance(this, min, max);
+      public Result GetMinMaxDistance(float *min, float *max,
+                                      bool includeoverrides = false) {
+        return EventDescriptionGetMinMaxDistance(this, min, max,
+                                                 includeoverrides);
       }
 
       public Result GetSoundSize(float *size) {
@@ -513,7 +516,8 @@ public static unsafe partial class Fmod {
       }
     }
 
-    public readonly unsafe struct EventInstance : IEquatable<EventInstance> {
+    public readonly unsafe partial struct EventInstance
+        : IEquatable<EventInstance> {
       public readonly void *Handle;
       public EventInstance(void *handle) => Handle = handle;
       public bool Equals(EventInstance other) => Handle == other.Handle;
@@ -645,19 +649,20 @@ public static unsafe partial class Fmod {
       }
 
       public Result SetParameterById(ParameterId id, float value,
-                                     bool ignoreSeekSpeed) {
+                                     bool ignoreSeekSpeed = false) {
         return EventInstanceSetParameterById(this, id, value,
                                              ignoreSeekSpeed ? 1 : 0);
       }
 
       public Result SetParameterByIdWithLabel(ParameterId id, sbyte *label,
-                                              bool ignoreSeekSpeed) {
+                                              bool ignoreSeekSpeed = false) {
         return EventInstanceSetParameterByIdWithLabel(this, id, label,
                                                       ignoreSeekSpeed ? 1 : 0);
       }
 
       public Result SetParametersByIds(ParameterId *ids, float *values,
-                                       int count, bool ignoreSeekSpeed) {
+                                       int count,
+                                       bool ignoreSeekSpeed = false) {
         return EventInstanceSetParametersByIds(this, ids, values, count,
                                                ignoreSeekSpeed ? 1 : 0);
       }
@@ -668,18 +673,26 @@ public static unsafe partial class Fmod {
       }
 
       public Result SetParameterByName(sbyte *name, float value,
-                                       bool ignoreSeekSpeed) {
+                                       bool ignoreSeekSpeed = false) {
         return EventInstanceSetParameterByName(this, name, value,
                                                ignoreSeekSpeed ? 1 : 0);
       }
 
       public Result SetParameterByNameWithLabel(sbyte *name, sbyte *label,
-                                                bool ignoreSeekSpeed) {
+                                                bool ignoreSeekSpeed = false) {
         return EventInstanceSetParameterByNameWithLabel(
             this, name, label, ignoreSeekSpeed ? 1 : 0);
       }
 
       public Result KeyOff() { return EventInstanceKeyOff(this); }
+
+      public Result Addaudiotablekey(sbyte *key) {
+        return EventInstanceAddaudiotablekey(this, key);
+      }
+
+      public Result Clearaudiotablekeys() {
+        return EventInstanceClearaudiotablekeys(this);
+      }
 
       // Monitoring
 
@@ -709,7 +722,7 @@ public static unsafe partial class Fmod {
       }
     }
 
-    public readonly unsafe struct Bus : IEquatable<Bus> {
+    public readonly unsafe partial struct Bus : IEquatable<Bus> {
       public readonly void *Handle;
       public Bus(void *handle) => Handle = handle;
       public bool Equals(Bus other) => Handle == other.Handle;
@@ -802,7 +815,7 @@ public static unsafe partial class Fmod {
       }
     }
 
-    public readonly unsafe struct Vca : IEquatable<Vca> {
+    public readonly unsafe partial struct Vca : IEquatable<Vca> {
       public readonly void *Handle;
       public Vca(void *handle) => Handle = handle;
       public bool Equals(Vca other) => Handle == other.Handle;
@@ -837,7 +850,7 @@ public static unsafe partial class Fmod {
       }
     }
 
-    public readonly unsafe struct Bank : IEquatable<Bank> {
+    public readonly unsafe partial struct Bank : IEquatable<Bank> {
       public readonly void *Handle;
       public Bank(void *handle) => Handle = handle;
       public bool Equals(Bank other) => Handle == other.Handle;
@@ -922,7 +935,8 @@ public static unsafe partial class Fmod {
       }
     }
 
-    public readonly unsafe struct CommandReplay : IEquatable<CommandReplay> {
+    public readonly unsafe partial struct CommandReplay
+        : IEquatable<CommandReplay> {
       public readonly void *Handle;
       public CommandReplay(void *handle) => Handle = handle;
       public bool Equals(CommandReplay other) => Handle == other.Handle;
@@ -1085,6 +1099,8 @@ public static unsafe partial class Fmod {
 
       LiveUpdateDisconnected = 0x00000010,
 
+      GetSoundInfo = 0x00000020,
+
       All = 0xFFFFFFFF,
 
     }
@@ -1128,6 +1144,8 @@ public static unsafe partial class Fmod {
       StartEventCommand = 0x00020000,
 
       NestedTimeLineBeat = 0x00040000,
+
+      AsSetMarker = 0x00080000,
 
       All = 0xFFFFFFFF,
 
@@ -1212,7 +1230,9 @@ public static unsafe partial class Fmod {
 
       AutomaticDistanceNormalized = 9,
 
-      Max = 10,
+      AutomaticAudioTableKeyCount = 10,
+
+      Max = 11,
 
       ForceInt = 65536,
 
@@ -1412,6 +1432,17 @@ public static unsafe partial class Fmod {
     }
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Ansi)]
+    public unsafe partial struct AsSetMarkerProperties {
+      public sbyte *Name;
+
+      public Sound Sound;
+
+      public int Position;
+
+      public int Index;
+    }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Ansi)]
     public unsafe partial struct AdvancedSettings {
       public int CbSize;
 
@@ -1462,6 +1493,8 @@ public static unsafe partial class Fmod {
       public CreateSoundExInfo ExInfo;
 
       public int SubsoundIndex;
+
+      public ulong Keyhash;
     }
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Ansi)]
@@ -1526,6 +1559,10 @@ public static unsafe partial class Fmod {
     [LibraryImport(DllName, EntryPoint = "FMOD_Studio_ParseID")]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     internal static partial Result ParseId(sbyte *idString, Guid *id);
+
+    [LibraryImport(DllName, EntryPoint = "FMOD_Studio_HashAudioTableKey")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static partial Result Hashaudiotablekey(sbyte *key, ulong *hash);
 
     [LibraryImport(DllName, EntryPoint = "FMOD_Studio_System_Create")]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
@@ -1980,7 +2017,8 @@ public static unsafe partial class Fmod {
         DllName, EntryPoint = "FMOD_Studio_EventDescription_GetMinMaxDistance")]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     internal static partial Result EventDescriptionGetMinMaxDistance(
-        EventDescription eventDescription, float *min, float *max);
+        EventDescription eventDescription, float *min, float *max,
+        [MarshalAs(UnmanagedType.I1)] bool includeoverrides);
 
     [LibraryImport(DllName,
                    EntryPoint = "FMOD_Studio_EventDescription_GetSoundSize")]
@@ -2334,6 +2372,18 @@ public static unsafe partial class Fmod {
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     internal static partial Result
     EventInstanceSetUserData(EventInstance eventInstance, void *userData);
+
+    [LibraryImport(DllName,
+                   EntryPoint = "FMOD_Studio_EventInstance_AddAudioTableKey")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static partial Result
+    EventInstanceAddaudiotablekey(EventInstance eventInstance, sbyte *key);
+
+    [LibraryImport(
+        DllName, EntryPoint = "FMOD_Studio_EventInstance_ClearAudioTableKeys")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static partial
+        Result EventInstanceClearaudiotablekeys(EventInstance eventInstance);
 
     [LibraryImport(DllName,
                    EntryPoint = "FMOD_Studio_EventInstance_GetCPUUsage")]

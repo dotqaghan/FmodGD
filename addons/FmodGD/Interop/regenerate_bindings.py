@@ -1,3 +1,4 @@
+#!/usr/bin/env python
 """
 A tool to translate the C++ API of FMOD into a single C# class. This exists as I personally did not like the C# API FMOD
 provides for reasons such as it littering code completion, not following standard naming conventions and the use of
@@ -388,24 +389,36 @@ def generate_cpp_method(class_name: str, method: dict, parsed_data: dict, is_stu
     if not method['is_static']:
         call_args.append("this")
         
-    for p in method['params']:
+    flat_params = flat_func.get('params', [])
+    for idx, p in enumerate(method['params']):
         p_name = translate_param_name(p['name'])
         p_type = p['type']
         cs_type = translate_type_cpp(p_type, callbacks, is_studio=is_studio, type_map=type_map)
-        
+
+        flat_idx = idx if method['is_static'] else idx + 1
+        flat_p_type = flat_params[flat_idx]['type'].strip() if flat_idx < len(flat_params) else ""
+
+        p_default = f" = {p['default']}" if p.get('default') is not None else ""
+
         if p_type.strip() == "bool *":
-            params_decl.append(f"bool* {p_name}")
-            temp_var = f"fmod_{p_name}"
-            pre_call_lines.append(f"            int {temp_var} = default;")
-            call_args.append(f"&{temp_var}")
-            post_call_lines.append(f"            if ({p_name} != null) *{p_name} = {temp_var} != 0;")
+            params_decl.append(f"bool* {p_name}{p_default}")
+            if flat_p_type == "bool *":
+                call_args.append(p_name)
+            else:
+                temp_var = f"fmod_{p_name}"
+                pre_call_lines.append(f"            int {temp_var} = default;")
+                call_args.append(f"&{temp_var}")
+                post_call_lines.append(f"            if ({p_name} != null) *{p_name} = {temp_var} != 0;")
         elif p_type.strip() == "bool":
-            params_decl.append(f"bool {p_name}")
-            call_args.append(f"{p_name} ? 1 : 0")
+            params_decl.append(f"bool {p_name}{p_default}")
+            if flat_p_type == "bool":
+                call_args.append(p_name)
+            else:
+                call_args.append(f"{p_name} ? 1 : 0")
         else:
-            params_decl.append(f"{cs_type} {p_name}")
+            params_decl.append(f"{cs_type} {p_name}{p_default}")
             call_args.append(p_name)
-            
+
     modifier = "public static" if method['is_static'] else "public"
     ret_type = translate_type_cpp(method['return_type'], callbacks, is_studio=is_studio, type_map=type_map)
     
@@ -590,7 +603,7 @@ def generate_bindings(
                 body_lines.extend(format_comment_as_regular(decl.get('comment'), "    "))
 
                 body_lines += [
-                    f"    public readonly unsafe struct {cs_handle_name} : IEquatable<{cs_handle_name}>",
+                    f"    public readonly unsafe partial struct {cs_handle_name} : IEquatable<{cs_handle_name}>",
                     "    {",
                     "        public readonly void* Handle;",
                     f"        public {cs_handle_name}(void* handle) => Handle = handle;",
@@ -615,6 +628,68 @@ def generate_bindings(
                             body_lines.append("")
                             body_lines.extend(m_lines)
                 
+                if cs_handle_name == "Dsp":
+                    is_204_or_newer = "fmod_dsp_setinputchannelformat" in parsed_data.get('functions_by_name', {})
+                    if is_204_or_newer:
+                        body_lines += [
+                            "",
+                            "        // Backward compatibility with FMOD < 2.04",
+                            "        public Result SetChannelFormat(ChannelMask channelMask, int numChannels, SpeakerMode sourceSpeakerMode) {",
+                            "            return SetInputChannelFormat(numChannels, sourceSpeakerMode);",
+                            "        }",
+                            "",
+                            "        public Result GetChannelFormat(ChannelMask *channelMask, int *numChannels, SpeakerMode *sourceSpeakerMode) {",
+                            "            if (channelMask != null) *channelMask = ChannelMask.Stereo;",
+                            "            return GetInputChannelFormat(numChannels, sourceSpeakerMode);",
+                            "        }",
+                            "",
+                            "        public Result GetOutputChannelFormat(ChannelMask inMask, int inChannels, SpeakerMode inSpeakerMode,",
+                            "                                             ChannelMask *outMask, int *outChannels, SpeakerMode *outSpeakerMode) {",
+                            "            if (outMask != null) *outMask = ChannelMask.Stereo;",
+                            "            return GetOutputChannelFormat(inChannels, inSpeakerMode, outChannels, outSpeakerMode);",
+                            "        }",
+                            "",
+                            "        public Result GetInfo(sbyte *name, uint *version, int *channels, int *configWidth, int *configHeight) {",
+                            "            if (configWidth != null) *configWidth = 0;",
+                            "            if (configHeight != null) *configHeight = 0;",
+                            "            DspMode mode;",
+                            "            return GetInfo(name, version, channels, &mode);",
+                            "        }",
+                            "",
+                            "        public Result ShowConfigDialog(void *hwnd, bool show) {",
+                            "            return Result.ErrUnsupported;",
+                            "        }",
+                        ]
+                    else:
+                        body_lines += [
+                            "",
+                            "        // Forward compatibility with FMOD >= 2.04",
+                            "        public Result SetInputChannelFormat(int inChannels, SpeakerMode inMode) {",
+                            "            return SetChannelFormat(ChannelMask.Stereo, inChannels, inMode);",
+                            "        }",
+                            "",
+                            "        public Result GetInputChannelFormat(int *inChannels, SpeakerMode *inMode) {",
+                            "            ChannelMask mask;",
+                            "            return GetChannelFormat(&mask, inChannels, inMode);",
+                            "        }",
+                            "",
+                            "        public Result GetOutputChannelFormat(int inChannels, SpeakerMode inMode, int *outChannels, SpeakerMode *outMode) {",
+                            "            ChannelMask outMask;",
+                            "            return GetOutputChannelFormat(ChannelMask.Stereo, inChannels, inMode, &outMask, outChannels, outMode);",
+                            "        }",
+                        ]
+
+                if cs_handle_name == "EventDescription":
+                    func_get_min_max = parsed_data.get('functions_by_name', {}).get('fmod_studio_eventdescription_getminmaxdistance')
+                    if func_get_min_max and len(func_get_min_max.get('params', [])) <= 3:
+                        body_lines += [
+                            "",
+                            "        // Forward compatibility with FMOD >= 2.04",
+                            "        public Result GetMinMaxDistance(float *min, float *max, bool includeoverrides) {",
+                            "            return GetMinMaxDistance(min, max);",
+                            "        }",
+                        ]
+
                 if cs_handle_name == "ChannelControl":
                     body_lines += [
                         "",
@@ -750,19 +825,25 @@ def generate_bindings(
                 c_name = func['name']
                 csharp_func_name = translate_func_name(c_name)
                 ret_type = translate_type(func['return_type'], effective_callbacks, is_studio=is_studio, type_map=active_type_map)
-                params_str = ", ".join(
-                    f"{translate_type(p['type'], effective_callbacks, is_studio=is_studio, type_map=active_type_map)} {translate_param_name(p['name'])}"
-                    for p in func['params']
-                )
+                params_list = []
+                for p in func['params']:
+                    p_name = translate_param_name(p['name'])
+                    if p['type'].strip() == "bool":
+                        params_list.append(f"[MarshalAs(UnmanagedType.I1)] bool {p_name}")
+                    else:
+                        p_type_cs = translate_type(p['type'], effective_callbacks, is_studio=is_studio, type_map=active_type_map)
+                        params_list.append(f"{p_type_cs} {p_name}")
+                params_str = ", ".join(params_list)
                 entry_point = get_entry_point(c_name, is_studio)
                 
                 comment_lines = format_comment_as_regular(decl.get('comment'), "    ")
                 if comment_lines:
                     body_lines.extend(comment_lines)
+                ret_type_decl = "[return: MarshalAs(UnmanagedType.I1)] bool" if func['return_type'].strip() == "bool" else ret_type
                 body_lines += [
                     f'    [LibraryImport(DllName, EntryPoint = "{entry_point}")]',
                     '    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]',
-                    f"    internal static partial {ret_type} {csharp_func_name}({params_str});",
+                    f"    internal static partial {ret_type_decl} {csharp_func_name}({params_str});",
                     ""
                 ]
 
@@ -1097,11 +1178,27 @@ class ClangParser:
                             bases = []
                             for child in node.get_children():
                                 if child.kind == clang.cindex.CursorKind.CXX_METHOD:
-                                    m_params = [
-                                        {'name': mc.spelling, 'type': mc.type.spelling}
-                                        for mc in child.get_children()
-                                        if mc.kind == clang.cindex.CursorKind.PARM_DECL
-                                    ]
+                                    m_params = []
+                                    for mc in child.get_children():
+                                        if mc.kind == clang.cindex.CursorKind.PARM_DECL:
+                                            default_val = None
+                                            toks = [t.spelling for t in mc.get_tokens()]
+                                            if "=" in toks:
+                                                eq_idx = toks.index("=")
+                                                raw_default = " ".join(toks[eq_idx + 1:]).strip()
+                                                if raw_default in ("false", "true"):
+                                                    default_val = raw_default
+                                            m_params.append({
+                                                'name': mc.spelling,
+                                                'type': mc.type.spelling,
+                                                'default': default_val
+                                            })
+                                    has_default = True
+                                    for p in reversed(m_params):
+                                        if p['default'] is None:
+                                            has_default = False
+                                        elif not has_default:
+                                            p['default'] = None
                                     methods.append({
                                         'name': child.spelling,
                                         'return_type': child.result_type.spelling,

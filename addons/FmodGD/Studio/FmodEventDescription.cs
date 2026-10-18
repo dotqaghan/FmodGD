@@ -752,12 +752,18 @@ public class FmodEventDescription : IEquatable<FmodEventDescription>
         return len;
     }
 
-    private (float Min, float Max) GetMinMaxDistance()
+    /// <summary>
+    ///     Retrieves the minimum and maximum audible distance for 3D sound.
+    /// </summary>
+    /// <param name="includeOverrides">
+    ///     If true, evaluates distance overrides from spatializer DSPs on the event's master track (FMOD 2.04+).
+    /// </param>
+    public (float Min, float Max) GetMinMaxDistance(bool includeOverrides = false)
     {
         float min, max;
         unsafe
         {
-            var result = _handle.GetMinMaxDistance(&min, &max);
+            var result = _handle.GetMinMaxDistance(&min, &max, includeOverrides);
             FmodException.ThrowIfFailed(result);
         }
 
