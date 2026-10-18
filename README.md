@@ -1,3 +1,5 @@
+![FMOD logo](https://www.fmod.com/assets/fmod-logo.svg)
+
 # FmodGD
 
 This addon aims to provide a feature-rich integration for FMOD in Godot 4
@@ -15,19 +17,19 @@ Refer to the [wiki][Wiki] for instructions.
 
 ## Features
 
-A project explorer
+* A Project Explorer ![Studio project explorer](addons/FmodGD/screenshots/project-explorer.png)
 
-Picker dialogs for banks, events and parameters for ease of use
+* Picker dialogs for events and parameters for ease of use ![Event picker](addons/FmodGD/screenshots/event-picker.png)
 
-Included support for localization
+* Included support for localization
 
-C# integration
+* C# integration
 
 ## Supported Platforms
 
 | Platform                    | Support | Notes                                 |
 |-----------------------------|---------|---------------------------------------|
-| Linux                       | ✅      | Tested on x86_64 only                 |
+| Linux                       | ✅      | Tested on x86_64                      |
 | Mac                         | ❓      | Not tested                            |
 | Windows                     | ❓      | Not tested                            |
 | Android                     | ✅      |                                       |

@@ -1,10 +1,11 @@
 #if TOOLS
 using System;
-using Addons.FmodGD.Studio;
+using System.Collections.Generic;
 using Addons.FmodGD.Interop;
+using Addons.FmodGD.Studio;
 using Godot;
-using Godot.Collections;
 using Array = Godot.Collections.Array;
+using Dictionary = Godot.Collections.Dictionary;
 
 // ReSharper disable once CheckNamespace
 namespace Addons.FmodGD.Editor;
@@ -13,26 +14,37 @@ namespace Addons.FmodGD.Editor;
 ///     A FMOD Studio project window explorer window 
 /// </summary>
 [Tool]
-public partial class FmodProjectExplorer : Window
+public partial class FmodProjectExplorer : AcceptDialog
 {
-    private FmodProjectTree _projectTree = null!;
-    private VBoxContainer _detailsPanel = null!;
-    private VBoxContainer _rightPanelVBox = null!;
-    private VBoxContainer _topDetailsVBox = null!;
+    private const string MetadataSection = "dialog_bounds";
+    private const string MetadataKey = "fmod_project_explorer";
 
-    private FmodEventInstance? _previewInstance;
+    private readonly Dictionary<string, ParameterLiveControl> _paramControls = new();
+
+    private Texture2D? _bankIcon;
+    private PopupMenu _contextMenu = null!;
+    private Dictionary? _contextMenuMetadata;
+    private ScrollContainer _detailsScroll = null!;
+    private VBoxContainer _detailsVBox = null!;
+    private Texture2D? _eventIcon;
+
+    private LineEdit? _filterInput;
+    private Texture2D? _folderIcon;
     private bool _isPreviewPaused;
     private Button? _playBtn;
-    private Button? _pauseBtn;
+
+    private FmodEventInstance? _previewInstance;
+    private FmodProjectTree _projectTree = null!;
+    private string? _selectedEventPath;
+    private HSplitContainer _split = null!;
     private Button? _stopBtn;
-    private readonly System.Collections.Generic.Dictionary<string, (HSlider Slider, bool IsGlobal)> _paramSliders = new();
 
     private static Control? GetEditorBaseControl()
     {
         try
         {
-            return Engine.IsEditorHint() 
-                ? EditorInterface.Singleton?.GetBaseControl() 
+            return Engine.IsEditorHint()
+                ? EditorInterface.Singleton?.GetBaseControl()
                 : null;
         }
         catch
@@ -41,10 +53,16 @@ public partial class FmodProjectExplorer : Window
         }
     }
 
+    private static float GetEditorScale()
+    {
+        return Engine.IsEditorHint() ? EditorInterface.Singleton?.GetEditorScale() ?? 1.0f : 1.0f;
+    }
+
     private static Color GetEditorThemeColor(string colorName, Color fallback)
     {
         var ctrl = GetEditorBaseControl();
-        return ctrl?.GetThemeColor(colorName, "Editor") ?? fallback;
+        if (ctrl != null && ctrl.HasThemeColor(colorName, "Editor")) return ctrl.GetThemeColor(colorName, "Editor");
+        return fallback;
     }
 
     private static Texture2D? GetEditorThemeIcon(string iconName)
@@ -55,164 +73,203 @@ public partial class FmodProjectExplorer : Window
 
     public override void _Ready()
     {
-        FmodServer.BanksReloaded += OnBanksReloaded;
         Title = "FMOD Project Explorer";
-        Size = new Vector2I(1200, 650);
-        MinSize = new Vector2I(700, 450);
-        WrapControls = false;
+        OkButtonText = "Close";
+        FmodServer.BanksReloaded += OnBanksReloaded;
 
-        var editorBaseColor = GetEditorThemeColor("base_color", new Color(0.2f, 0.2f, 0.2f));
-        var editorDarkColor1 = GetEditorThemeColor("dark_color_1", new Color(0.15f, 0.15f, 0.15f));
-        var editorDarkColor2 = GetEditorThemeColor("dark_color_2", new Color(0.12f, 0.12f, 0.12f));
+        _bankIcon = GD.Load<Texture2D>("res://addons/FmodGD/icons/FmodBank.svg");
+        _eventIcon = GD.Load<Texture2D>("res://addons/FmodGD/icons/FmodEvent.svg");
+        _folderIcon = GetEditorThemeIcon("Folder");
 
-        // Background
-        var bg = new Panel();
-        bg.SetAnchorsPreset(Control.LayoutPreset.FullRect);
-        bg.AddThemeStyleboxOverride("panel", new StyleBoxFlat { BgColor = editorBaseColor });
-        AddChild(bg);
+        var edScale = GetEditorScale();
+        MinSize = new Vector2I((int)(650 * edScale), (int)(420 * edScale));
 
-        // Padding
-        var margin = new MarginContainer();
-        margin.SetAnchorsPreset(Control.LayoutPreset.FullRect);
-        margin.AddThemeConstantOverride("margin_left", 5);
-        margin.AddThemeConstantOverride("margin_right", 5);
-        margin.AddThemeConstantOverride("margin_top", 5);
-        margin.AddThemeConstantOverride("margin_bottom", 15);
-        AddChild(margin);
+        // Add action buttons to the native AcceptDialog button bar
+        var refreshBtn = AddButton("Refresh Banks", false, "refresh");
+        refreshBtn.Icon = GetEditorThemeIcon("Reload");
 
-        var mainVBox = new VBoxContainer();
-        mainVBox.AddThemeConstantOverride("separation", 15);
-        margin.AddChild(mainVBox);
+        var generateBtn = AddButton("Generate C# Constants", false, "generate_constants");
+        generateBtn.Icon = GetEditorThemeIcon("Script");
 
-        // Main layout
-        var split = new HSplitContainer { SizeFlagsVertical = Control.SizeFlags.ExpandFill };
-        mainVBox.AddChild(split);
-
-        // Left Panel: Tree
-        var leftVBox = new VBoxContainer();
-        leftVBox.AddThemeConstantOverride("separation", 2);
-        split.AddChild(leftVBox);
-
-        var filterInput = new LineEdit { PlaceholderText = "Filter Items", ClearButtonEnabled = true };
-        filterInput.TextChanged += PopulateTree;
-        leftVBox.AddChild(filterInput);
-
-        var iconMargin = new MarginContainer { MouseFilter = Control.MouseFilterEnum.Ignore };
-        iconMargin.SetAnchorsPreset(Control.LayoutPreset.FullRect);
-        iconMargin.AddThemeConstantOverride("margin_right", 10);
-        filterInput.AddChild(iconMargin);
-
-        var searchIcon = new TextureRect
+        CustomAction += action =>
         {
-            Texture = GetEditorThemeIcon("Search"),
-            StretchMode = TextureRect.StretchModeEnum.KeepCentered,
-            MouseFilter = Control.MouseFilterEnum.Ignore,
-            SizeFlagsHorizontal = Control.SizeFlags.ShrinkEnd,
-            SizeFlagsVertical = Control.SizeFlags.ShrinkCenter
+            if (action == "refresh")
+                OnRefreshPressed();
+            else if (action == "generate_constants")
+                OnGenerateConstantsPressed();
         };
-        iconMargin.AddChild(searchIcon);
 
-        var treePanel = new PanelContainer { SizeFlagsVertical = Control.SizeFlags.ExpandFill };
-        var treeStyle = new StyleBoxFlat
+        // Main Layout: SplitContainer
+        _split = new HSplitContainer
         {
-            BgColor = editorDarkColor2,
-            CornerRadiusTopLeft = 6,
-            CornerRadiusTopRight = 6,
-            CornerRadiusBottomLeft = 6,
-            CornerRadiusBottomRight = 6,
-            ContentMarginLeft = 5,
-            ContentMarginRight = 5,
-            ContentMarginTop = 5,
-            ContentMarginBottom = 5
+            SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
+            SizeFlagsVertical = Control.SizeFlags.ExpandFill
         };
-        treePanel.AddThemeStyleboxOverride("panel", treeStyle);
-        leftVBox.AddChild(treePanel);
+        AddChild(_split);
+
+        // Left Panel: Search + Navigation Tree
+        var leftVBox = new VBoxContainer
+        {
+            CustomMinimumSize = new Vector2(200 * edScale, 0),
+            SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
+            SizeFlagsVertical = Control.SizeFlags.ExpandFill,
+            SizeFlagsStretchRatio = 0.28f
+        };
+        leftVBox.AddThemeConstantOverride("separation", (int)(4 * edScale));
+        _split.AddChild(leftVBox);
+
+        _filterInput = new LineEdit
+        {
+            PlaceholderText = "Filter Events...",
+            ClearButtonEnabled = true,
+            RightIcon = GetEditorThemeIcon("Search")
+        };
+        _filterInput.TextChanged += PopulateTree;
+        _filterInput.GuiInput += ev =>
+        {
+            if (ev is InputEventKey { Pressed: true, Echo: false, Keycode: Key.Down })
+            {
+                _projectTree.GrabFocus();
+                GetViewport().SetInputAsHandled();
+            }
+        };
+        leftVBox.AddChild(_filterInput);
 
         _projectTree = new FmodProjectTree
         {
-            CustomMinimumSize = new Vector2(250, 0), HideRoot = true, SelectMode = Tree.SelectModeEnum.Row
+            HideRoot = true,
+            SelectMode = Tree.SelectModeEnum.Row,
+            ThemeTypeVariation = "TreeSecondary",
+            SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
+            SizeFlagsVertical = Control.SizeFlags.ExpandFill
         };
-        _projectTree.AddThemeConstantOverride("indentation", 20);
-        treePanel.AddChild(_projectTree);
-
-        // Right Panel: Details
-        var detailsBg = new PanelContainer { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
-        var detailsStyle = new StyleBoxFlat
-        {
-            BgColor = editorDarkColor1,
-            CornerRadiusTopLeft = 6,
-            CornerRadiusTopRight = 6,
-            CornerRadiusBottomLeft = 6,
-            CornerRadiusBottomRight = 6,
-            ContentMarginLeft = 10,
-            ContentMarginRight = 10,
-            ContentMarginTop = 10,
-            ContentMarginBottom = 10
-        };
-        detailsBg.AddThemeStyleboxOverride("panel", detailsStyle);
-        split.AddChild(detailsBg);
-
-        _rightPanelVBox = new VBoxContainer
-        {
-            SizeFlagsHorizontal = Control.SizeFlags.ExpandFill, SizeFlagsVertical = Control.SizeFlags.ExpandFill
-        };
-        _rightPanelVBox.AddThemeConstantOverride("separation", 15);
-        detailsBg.AddChild(_rightPanelVBox);
-
-        _topDetailsVBox = new VBoxContainer { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
-        _topDetailsVBox.AddThemeConstantOverride("separation", 15);
-        _rightPanelVBox.AddChild(_topDetailsVBox);
-
-        var scroll = new ScrollContainer
-        {
-            SizeFlagsHorizontal = Control.SizeFlags.ExpandFill, SizeFlagsVertical = Control.SizeFlags.ExpandFill
-        };
-        _rightPanelVBox.AddChild(scroll);
-
-        _detailsPanel = new VBoxContainer { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
-        _detailsPanel.AddThemeConstantOverride("separation", 15);
-        scroll.AddChild(_detailsPanel);
-
-        // Connect signals
+        _projectTree.SetColumnExpand(0, true);
+        _projectTree.AddThemeConstantOverride("icon_max_width", (int)(16 * edScale));
+        _projectTree.AddThemeConstantOverride("indentation", (int)(16 * edScale));
+        _projectTree.AddThemeConstantOverride("draw_guides", 1);
         _projectTree.ItemSelected += OnItemSelected;
-        CloseRequested += OnCloseRequested;
+        _projectTree.ItemActivated += OnItemActivated;
+        _projectTree.ItemMouseSelected += OnTreeItemMouseSelected;
+        leftVBox.AddChild(_projectTree);
 
-        // Populate Tree
+        // Right Panel: Details Scroll Container (standard Godot container hierarchy)
+        _detailsScroll = new ScrollContainer
+        {
+            CustomMinimumSize = new Vector2(280 * edScale, 0),
+            SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
+            SizeFlagsVertical = Control.SizeFlags.ExpandFill,
+            SizeFlagsStretchRatio = 0.72f,
+            HorizontalScrollMode = ScrollContainer.ScrollMode.Disabled
+        };
+        _split.AddChild(_detailsScroll);
+
+        _detailsVBox = new VBoxContainer
+        {
+            SizeFlagsHorizontal = Control.SizeFlags.ExpandFill
+        };
+        _detailsVBox.AddThemeConstantOverride("separation", (int)(14 * edScale));
+        _detailsScroll.AddChild(_detailsVBox);
+
+        // Context Menu
+        _contextMenu = new PopupMenu();
+        _contextMenu.IdPressed += OnContextMenuIdPressed;
+        AddChild(_contextMenu);
+
+        // Dialog Close Signals
+        Confirmed += OnDialogClosed;
+        Canceled += OnDialogClosed;
+        CloseRequested += OnDialogClosed;
+
+        // Initial setup
         PopulateTree();
-
-        // Bottom Bar
-        var bottomBar = new HBoxContainer { Alignment = BoxContainer.AlignmentMode.Center };
-        bottomBar.AddThemeConstantOverride("separation", 20);
-        mainVBox.AddChild(bottomBar);
-
-        var refreshBtn = new Button
-        {
-            Text = "Refresh Banks",
-            Icon = GetEditorThemeIcon("Reload"),
-            TooltipText = "Reload all FMOD banks from directory"
-        };
-        refreshBtn.Pressed += OnRefreshPressed;
-        bottomBar.AddChild(refreshBtn);
-
-        var generateBtn = new Button
-        {
-            Text = "Generate C# Constants",
-            Icon = GetEditorThemeIcon("Script"),
-            TooltipText = "Generate strongly-typed C# constants for all banks and events"
-        };
-        generateBtn.Pressed += OnGenerateConstantsPressed;
-        bottomBar.AddChild(generateBtn);
-
-        var closeBtn = new Button
-        {
-            Text = "Close",
-            Icon = GetEditorThemeIcon("Close"),
-            TooltipText = "Close the FMOD Explorer"
-        };
-        closeBtn.Pressed += Hide;
-        bottomBar.AddChild(closeBtn);
+        ShowEmptyState();
+        RestoreDialogBounds();
     }
 
+    public override void _Notification(int what)
+    {
+        base._Notification(what);
+        if (what == NotificationThemeChanged)
+        {
+            _bankIcon = GD.Load<Texture2D>("res://addons/FmodGD/icons/FmodBank.svg");
+            _eventIcon = GD.Load<Texture2D>("res://addons/FmodGD/icons/FmodEvent.svg");
+            _folderIcon = GetEditorThemeIcon("Folder");
+            if (_filterInput != null && IsInstanceValid(_filterInput))
+                _filterInput.RightIcon = GetEditorThemeIcon("Search");
+            UpdateTransportButtonStates();
+        }
+        else if (what == NotificationVisibilityChanged)
+        {
+            if (IsVisible())
+            {
+                RestoreDialogBounds();
+                _filterInput?.GrabFocus();
+            }
+            else
+            {
+                StopPreview();
+                SaveDialogBounds();
+            }
+        }
+    }
+
+    public override void _UnhandledInput(InputEvent @event)
+    {
+        base._UnhandledInput(@event);
+        if (_filterInput?.HasFocus() == true) return;
+        if (@event is InputEventKey { Pressed: true, Echo: false, Keycode: Key.Space })
+        {
+            if (_previewInstance is { IsDisposed: false, IsValid: true })
+            {
+                TogglePausePreview();
+                GetViewport().SetInputAsHandled();
+            }
+            else if (!string.IsNullOrEmpty(_selectedEventPath))
+            {
+                PlayPreview(_selectedEventPath);
+                GetViewport().SetInputAsHandled();
+            }
+        }
+    }
+
+    private void RestoreDialogBounds()
+    {
+        var edScale = GetEditorScale();
+        var edSettings = EditorInterface.Singleton?.GetEditorSettings();
+        if (edSettings != null)
+        {
+            var savedRect = edSettings.GetProjectMetadata(MetadataSection, MetadataKey, new Rect2()).AsRect2();
+            if (savedRect.Size is { X: > 200, Y: > 200 })
+            {
+                Position = (Vector2I)savedRect.Position;
+                Size = (Vector2I)savedRect.Size;
+            }
+            else
+            {
+                Size = new Vector2I((int)(920 * edScale), (int)(580 * edScale));
+            }
+
+            var savedSplit = edSettings.GetProjectMetadata(MetadataSection, MetadataKey + "_split_offset", 0).AsInt32();
+            if (savedSplit != 0 && IsInstanceValid(_split)) _split.SplitOffsets = [savedSplit];
+            return;
+        }
+
+        Size = new Vector2I((int)(920 * edScale), (int)(580 * edScale));
+    }
+
+    private void SaveDialogBounds()
+    {
+        if (Size is not { X: > 200, Y: > 200 }) return;
+
+        var edSettings = EditorInterface.Singleton?.GetEditorSettings();
+        edSettings?.SetProjectMetadata(MetadataSection, MetadataKey, new Rect2(Position, Size));
+        if (IsInstanceValid(_split))
+        {
+            var offsets = _split.SplitOffsets;
+            if (offsets is { Length: > 0 })
+                edSettings?.SetProjectMetadata(MetadataSection, MetadataKey + "_split_offset", offsets[0]);
+        }
+    }
 
     private void PopulateTree(string filter = "")
     {
@@ -221,36 +278,39 @@ public partial class FmodProjectExplorer : Window
 
         if (FmodServer.Instance == null || !FmodServer.Instance.IsInitialized)
         {
-            ShowError("FmodServer is not active. Make sure the FmodGD plugin is enabled.");
+            ShowWarning("FmodServer is not active. Make sure the FmodGD plugin is enabled.");
             return;
         }
 
-        var editorAccentColor = GetEditorThemeColor("accent_color", new Color(0.3f, 0.6f, 0.9f));
+        var isFiltering = !string.IsNullOrWhiteSpace(filter);
         var bankHierarchy = FmodProjectService.GetBankHierarchy();
 
         foreach (var bankMeta in bankHierarchy)
         {
-            var bankMatches = string.IsNullOrEmpty(filter) ||
-                              bankMeta.BankName.IndexOf(filter, StringComparison.OrdinalIgnoreCase) >= 0;
+            var bankMatches = isFiltering && bankMeta.BankName.Contains(filter, StringComparison.OrdinalIgnoreCase);
             TreeItem? bankItem = null;
 
             if (bankMatches)
             {
                 bankItem = _projectTree.CreateItem(root);
                 bankItem.SetText(0, bankMeta.BankName);
-                bankItem.SetIcon(0, GD.Load<Texture2D>("res://addons/FmodGD/icons/FmodBank.svg"));
-                bankItem.SetIconModulate(0, editorAccentColor);
-
-                bankItem.SetMetadata(0,
-                    new Dictionary { ["type"] = "bank", ["guid"] = bankMeta.Guid.ToFormattedString(), ["path"] = bankMeta.Path });
+                bankItem.SetIcon(0, _bankIcon);
+                bankItem.SetMetadata(0, new Dictionary
+                {
+                    ["type"] = "bank",
+                    ["guid"] = bankMeta.Guid.ToFormattedString(),
+                    ["path"] = bankMeta.Path,
+                    ["name"] = bankMeta.BankName,
+                    ["event_count"] = bankMeta.Events.Count
+                });
             }
 
-            var bankDirNodes = new System.Collections.Generic.Dictionary<string, TreeItem>();
+            var bankDirNodes = new Dictionary<string, TreeItem>();
 
             foreach (var ev in bankMeta.Events)
             {
-                var matches = bankMatches;
-                if (!matches && !string.IsNullOrEmpty(filter))
+                var matches = bankMatches || !isFiltering;
+                if (!matches)
                     matches = ev.EventName.Contains(filter, StringComparison.OrdinalIgnoreCase)
                               || ev.Path.Contains(filter, StringComparison.OrdinalIgnoreCase);
 
@@ -260,14 +320,15 @@ public partial class FmodProjectExplorer : Window
                 {
                     bankItem = _projectTree.CreateItem(root);
                     bankItem.SetText(0, bankMeta.BankName);
-                    bankItem.SetIcon(0, GD.Load<Texture2D>("res://addons/FmodGD/icons/FmodBank.svg"));
-                    bankItem.SetIconModulate(0, editorAccentColor);
-
-                    bankItem.SetMetadata(0,
-                        new Dictionary
-                        {
-                            ["type"] = "bank", ["guid"] = bankMeta.Guid.ToFormattedString(), ["path"] = bankMeta.Path
-                        });
+                    bankItem.SetIcon(0, _bankIcon);
+                    bankItem.SetMetadata(0, new Dictionary
+                    {
+                        ["type"] = "bank",
+                        ["guid"] = bankMeta.Guid.ToFormattedString(),
+                        ["path"] = bankMeta.Path,
+                        ["name"] = bankMeta.BankName,
+                        ["event_count"] = bankMeta.Events.Count
+                    });
                 }
 
                 var currentParent = bankItem;
@@ -282,9 +343,9 @@ public partial class FmodProjectExplorer : Window
                     {
                         dirItem = _projectTree.CreateItem(currentParent);
                         dirItem.SetText(0, part);
-                        dirItem.SetIcon(0, GetEditorThemeIcon("Folder"));
-                        dirItem.SetIconModulate(0, editorAccentColor);
-                        dirItem.SetSelectable(0, false);
+                        dirItem.SetIcon(0, _folderIcon ?? GetEditorThemeIcon("Folder"));
+                        dirItem.SetSelectable(0, true);
+                        if (isFiltering) dirItem.Collapsed = false;
                         bankDirNodes[currentPath] = dirItem;
                     }
 
@@ -293,11 +354,15 @@ public partial class FmodProjectExplorer : Window
 
                 var eventItem = _projectTree.CreateItem(currentParent);
                 eventItem.SetText(0, ev.EventName);
-                eventItem.SetIcon(0, GD.Load<Texture2D>("res://addons/FmodGD/icons/FmodEvent.svg"));
+                eventItem.SetIcon(0, _eventIcon);
 
                 var eventMetaDict = new Dictionary
                 {
-                    ["type"] = "event", ["guid"] = ev.Guid.ToFormattedString(), ["path"] = ev.Path
+                    ["type"] = "event",
+                    ["guid"] = ev.Guid.ToFormattedString(),
+                    ["path"] = ev.Path,
+                    ["name"] = ev.EventName,
+                    ["bank"] = bankMeta.BankName
                 };
 
                 var paramsArray = new Array();
@@ -325,315 +390,693 @@ public partial class FmodProjectExplorer : Window
                 eventMetaDict["parameters"] = paramsArray;
                 eventItem.SetMetadata(0, eventMetaDict);
             }
+
+            if (bankItem != null) bankItem.Collapsed = false;
         }
     }
 
-    private void OnRefreshPressed()
+    private void OnTreeItemMouseSelected(Vector2 mousePos, long mouseButtonIndex)
     {
-        StopPreview();
-        _paramSliders.Clear();
-        if (FmodServer.Instance != null) FmodServer.Instance.RefreshBanks();
-        PopulateTree();
-        ClearChildren(_detailsPanel);
+        if ((MouseButton)mouseButtonIndex != MouseButton.Right) return;
+
+        var item = _projectTree.GetItemAtPosition(mousePos);
+        if (item == null) return;
+
+        item.Select(0);
+
+        var variantMeta = item.GetMetadata(0);
+        if (variantMeta.VariantType == Variant.Type.Nil) return;
+        var meta = variantMeta.AsGodotDictionary();
+        var type = meta.ContainsKey("type") ? meta["type"].AsString() : "";
+
+        _contextMenu.Clear();
+
+        if (type == "event")
+        {
+            _contextMenu.AddIconItem(GetEditorThemeIcon("ActionCopy"), "Copy Event Path", 1);
+            _contextMenu.AddIconItem(GetEditorThemeIcon("ActionCopy"), "Copy Event GUID", 2);
+            _contextMenu.AddSeparator();
+
+            var isPlaying = _previewInstance is { IsDisposed: false, IsValid: true };
+            if (isPlaying)
+                _contextMenu.AddIconItem(GetEditorThemeIcon("Stop"), "Stop Preview", 4);
+            else
+                _contextMenu.AddIconItem(GetEditorThemeIcon("MainPlay"), "Play Audition", 3);
+
+            _contextMenuMetadata = meta;
+        }
+        else if (type == "bank")
+        {
+            _contextMenu.AddIconItem(GetEditorThemeIcon("ActionCopy"), "Copy Bank Path", 10);
+            _contextMenu.AddIconItem(GetEditorThemeIcon("ActionCopy"), "Copy Bank GUID", 11);
+            _contextMenu.AddSeparator();
+            _contextMenu.AddIconItem(GetEditorThemeIcon("Reload"), "Refresh Banks", 12);
+
+            _contextMenuMetadata = meta;
+        }
+        else
+        {
+            return;
+        }
+
+        _contextMenu.ResetSize();
+        _contextMenu.Position = DisplayServer.MouseGetPosition();
+        _contextMenu.Popup();
+    }
+
+    private void OnContextMenuIdPressed(long id)
+    {
+        if (_contextMenuMetadata == null) return;
+        var path = _contextMenuMetadata.ContainsKey("path") ? _contextMenuMetadata["path"].AsString() : "";
+        var guid = _contextMenuMetadata.ContainsKey("guid") ? _contextMenuMetadata["guid"].AsString() : "";
+
+        switch (id)
+        {
+            case 1: // Copy Event Path
+                DisplayServer.ClipboardSet(path);
+                break;
+            case 2: // Copy Event GUID
+                DisplayServer.ClipboardSet(guid);
+                break;
+            case 3: // Play Audition
+                PlayPreview(path);
+                break;
+            case 4: // Stop Preview
+                StopPreview();
+                break;
+            case 10: // Copy Bank Path
+                DisplayServer.ClipboardSet(path);
+                break;
+            case 11: // Copy Bank GUID
+                DisplayServer.ClipboardSet(guid);
+                break;
+            case 12: // Reload Banks
+                OnRefreshPressed();
+                break;
+        }
+    }
+
+    private void OnItemActivated()
+    {
+        var selected = _projectTree.GetSelected();
+        if (selected == null) return;
+
+        var variantMeta = selected.GetMetadata(0);
+        if (variantMeta.VariantType == Variant.Type.Nil)
+        {
+            // Folder node
+            selected.Collapsed = !selected.Collapsed;
+            return;
+        }
+
+        var meta = variantMeta.AsGodotDictionary();
+        var type = meta.ContainsKey("type") ? meta["type"].AsString() : "";
+        if (type == "event")
+        {
+            var path = meta.ContainsKey("path") ? meta["path"].AsString() : "";
+            if (!string.IsNullOrEmpty(path))
+            {
+                if (_previewInstance is { IsDisposed: false, IsValid: true })
+                    TogglePausePreview();
+                else
+                    PlayPreview(path);
+            }
+        }
+        else if (type == "bank")
+        {
+            selected.Collapsed = !selected.Collapsed;
+        }
     }
 
     private void OnItemSelected()
     {
         StopPreview();
-        _paramSliders.Clear();
+        _paramControls.Clear();
 
         var selected = _projectTree.GetSelected();
-        if (selected == null) return;
-
-        var variantMeta = selected.GetMetadata(0);
-        if (variantMeta.VariantType == Variant.Type.Nil) return;
-
-        var meta = variantMeta.AsGodotDictionary();
-
-        ClearChildren(_detailsPanel);
-        ClearChildren(_topDetailsVBox);
-
-        var type = meta.ContainsKey("type") ? meta["type"].AsString() : "";
-        var guid = meta.ContainsKey("guid") ? meta["guid"].AsString() : "";
-        var path = meta.ContainsKey("path") ? meta["path"].AsString() : "";
-
-        var editorAccent = GetEditorThemeColor("accent_color", new Color(0.3f, 0.6f, 0.9f));
-
-        // Type Label
-        var typeLabel = new Label { Text = type.ToUpper() };
-        typeLabel.AddThemeColorOverride("font_color", editorAccent);
-        typeLabel.AddThemeFontSizeOverride("font_size", 14);
-        _topDetailsVBox.AddChild(typeLabel);
-
-        // Details Rows
-        var displayName = path.Contains('/') ? path[(path.LastIndexOf('/') + 1)..] : path;
-        AddDetailRow(_topDetailsVBox, "Name:", displayName);
-        AddDetailRow(_topDetailsVBox, "Path:", path, path);
-        AddDetailRow(_topDetailsVBox, "GUID:", guid, guid);
-
-        // Audition Controls (if Event)
-        if (type == "event")
+        if (selected == null)
         {
-            var auditionBox = new HBoxContainer();
-            auditionBox.AddThemeConstantOverride("separation", 10);
-            _topDetailsVBox.AddChild(auditionBox);
-
-            var previewLabel = new Label { Text = "Audition:" };
-            previewLabel.AddThemeColorOverride("font_color", new Color(0.7f, 0.7f, 0.7f));
-            auditionBox.AddChild(previewLabel);
-
-            _playBtn = new Button
-            {
-                Text = "Play",
-                Icon = GetEditorThemeIcon("MainPlay"),
-                TooltipText = "Play event preview in editor"
-            };
-            var capturedPath = path;
-            _playBtn.Pressed += () => PlayPreview(capturedPath);
-            auditionBox.AddChild(_playBtn);
-
-            _pauseBtn = new Button
-            {
-                Text = "Pause",
-                Icon = GetEditorThemeIcon("Pause"),
-                TooltipText = "Pause/Resume event preview",
-                Disabled = true
-            };
-            _pauseBtn.Pressed += TogglePausePreview;
-            auditionBox.AddChild(_pauseBtn);
-
-            _stopBtn = new Button
-            {
-                Text = "Stop",
-                Icon = GetEditorThemeIcon("Stop"),
-                TooltipText = "Stop event preview",
-                Disabled = true
-            };
-            _stopBtn.Pressed += StopPreview;
-            auditionBox.AddChild(_stopBtn);
+            ShowEmptyState();
+            return;
         }
 
-        // Parameters (if Event)
-        if (type == "event" && meta.ContainsKey("parameters"))
+        var variantMeta = selected.GetMetadata(0);
+        if (variantMeta.VariantType == Variant.Type.Nil)
         {
-            var paramsArray = meta["parameters"].AsGodotArray();
-            if (paramsArray.Count <= 0) return;
+            ShowFolderDetails(selected.GetText(0));
+            return;
+        }
 
-            _topDetailsVBox.AddChild(new HSeparator());
+        var meta = variantMeta.AsGodotDictionary();
+        var type = meta.ContainsKey("type") ? meta["type"].AsString() : "";
 
-            var paramsTitle = new Label { Text = "PARAMETERS" };
-            paramsTitle.AddThemeFontSizeOverride("font_size", 14);
-            paramsTitle.AddThemeColorOverride("font_color", editorAccent);
-            _detailsPanel.AddChild(paramsTitle);
+        if (type == "event")
+            ShowEventDetails(meta);
+        else if (type == "bank")
+            ShowBankDetails(meta);
+        else
+            ShowEmptyState();
+    }
 
-            var grid = new GridContainer { Columns = 7 };
-            grid.AddThemeConstantOverride("h_separation", 15);
-            grid.AddThemeConstantOverride("v_separation", 10);
-            _detailsPanel.AddChild(grid);
+    private void ShowEmptyState()
+    {
+        ClearChildren(_detailsVBox);
+        var edScale = GetEditorScale();
+        var centerVBox = new VBoxContainer
+        {
+            SizeFlagsVertical = Control.SizeFlags.ExpandFill,
+            Alignment = BoxContainer.AlignmentMode.Center
+        };
+        centerVBox.AddThemeConstantOverride("separation", (int)(8 * edScale));
 
-            // Headers
-            grid.AddChild(CreateHeaderLabel("Name"));
-            grid.AddChild(CreateHeaderLabel("ID"));
-            grid.AddChild(CreateHeaderLabel("Type"));
-            grid.AddChild(CreateHeaderLabel("Min"));
-            grid.AddChild(CreateHeaderLabel("Max"));
-            grid.AddChild(CreateHeaderLabel("Default"));
-            grid.AddChild(CreateHeaderLabel("Test Slider"));
+        var iconRect = new TextureRect
+        {
+            Texture = GetEditorThemeIcon("AudioStreamPlayer"),
+            StretchMode = TextureRect.StretchModeEnum.KeepCentered,
+            CustomMinimumSize = new Vector2(0, 48 * edScale),
+            Modulate = new Color(1, 1, 1, 0.3f)
+        };
+        centerVBox.AddChild(iconRect);
+
+        var label = new Label
+        {
+            Text = "Select a bank or event to inspect details and audition.",
+            HorizontalAlignment = HorizontalAlignment.Center
+        };
+        label.Modulate = new Color(1, 1, 1, 0.5f);
+        centerVBox.AddChild(label);
+
+        _detailsVBox.AddChild(centerVBox);
+    }
+
+    private void CreateHeader(Texture2D? icon, string title, string subtitle, float iconSize)
+    {
+        var edScale = GetEditorScale();
+        var headerHBox = new HBoxContainer();
+        headerHBox.AddThemeConstantOverride("separation", (int)(12 * edScale));
+        _detailsVBox.AddChild(headerHBox);
+
+        var iconRect = new TextureRect
+        {
+            Texture = icon,
+            ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize,
+            StretchMode = TextureRect.StretchModeEnum.KeepAspectCentered,
+            CustomMinimumSize = new Vector2(iconSize, iconSize),
+            SizeFlagsVertical = Control.SizeFlags.ShrinkCenter
+        };
+        headerHBox.AddChild(iconRect);
+
+        var titleVBox = new VBoxContainer
+        {
+            SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
+            SizeFlagsVertical = Control.SizeFlags.ShrinkCenter
+        };
+        headerHBox.AddChild(titleVBox);
+
+        var nameLabel = new Label { Text = title, ThemeTypeVariation = "HeaderSmall" };
+        titleVBox.AddChild(nameLabel);
+
+        var typeSubLabel = new Label { Text = subtitle };
+        typeSubLabel.Modulate = new Color(1, 1, 1, 0.65f);
+        titleVBox.AddChild(typeSubLabel);
+    }
+
+    private void ShowFolderDetails(string folderName)
+    {
+        ClearChildren(_detailsVBox);
+        var edScale = GetEditorScale();
+        CreateHeader(_folderIcon ?? GetEditorThemeIcon("Folder"), folderName, "Event Category / Folder", 28 * edScale);
+    }
+
+    private void ShowBankDetails(Dictionary meta)
+    {
+        ClearChildren(_detailsVBox);
+        var edScale = GetEditorScale();
+
+        var name = meta.ContainsKey("name") ? meta["name"].AsString() : "";
+        var path = meta.ContainsKey("path") ? meta["path"].AsString() : "";
+        var guid = meta.ContainsKey("guid") ? meta["guid"].AsString() : "";
+        var eventCount = meta.ContainsKey("event_count") ? meta["event_count"].AsInt32() : 0;
+
+        CreateHeader(_bankIcon, name, "FMOD Studio Bank", 32 * edScale);
+
+        // 2. Information Section
+        var infoSection = new VBoxContainer();
+        infoSection.AddThemeConstantOverride("separation", (int)(8 * edScale));
+        _detailsVBox.AddChild(infoSection);
+
+        var infoTitle = new Label { Text = "Bank Information", ThemeTypeVariation = "HeaderSmall" };
+        infoSection.AddChild(infoTitle);
+
+        var propVBox = new VBoxContainer();
+        propVBox.AddThemeConstantOverride("separation", (int)(6 * edScale));
+        infoSection.AddChild(propVBox);
+
+        AddPropertyRow(propVBox, "Path", path, path);
+        AddPropertyRow(propVBox, "GUID", guid, guid);
+        AddPropertyRow(propVBox, "Events", eventCount.ToString());
+    }
+
+    private void ShowEventDetails(Dictionary meta)
+    {
+        ClearChildren(_detailsVBox);
+        var edScale = GetEditorScale();
+
+        var path = meta.ContainsKey("path") ? meta["path"].AsString() : "";
+        var guid = meta.ContainsKey("guid") ? meta["guid"].AsString() : "";
+        var bank = meta.ContainsKey("bank") ? meta["bank"].AsString() : "";
+        var eventName = meta.ContainsKey("name") ? meta["name"].AsString() :
+            path.Contains('/') ? path[(path.LastIndexOf('/') + 1)..] : path;
+
+        _selectedEventPath = path;
+
+        CreateHeader(_eventIcon, eventName, "FMOD Studio Event", 32 * edScale);
+
+        // 2. Event Information Section
+        var infoSection = new VBoxContainer();
+        infoSection.AddThemeConstantOverride("separation", (int)(8 * edScale));
+        _detailsVBox.AddChild(infoSection);
+
+        var infoTitle = new Label { Text = "Event Information", ThemeTypeVariation = "HeaderSmall" };
+        infoSection.AddChild(infoTitle);
+
+        var propVBox = new VBoxContainer();
+        propVBox.AddThemeConstantOverride("separation", (int)(6 * edScale));
+        infoSection.AddChild(propVBox);
+
+        AddPropertyRow(propVBox, "Path", path, path);
+        AddPropertyRow(propVBox, "GUID", guid, guid);
+        if (!string.IsNullOrEmpty(bank))
+            AddPropertyRow(propVBox, "Bank", bank);
+
+        var hasParams = meta.ContainsKey("parameters");
+        Array? paramsArray = null;
+        if (hasParams)
+        {
+            paramsArray = meta["parameters"].AsGodotArray();
+            if (paramsArray.Count == 0) hasParams = false;
+        }
+
+        // 3. Parameter List Section (shown ABOVE Audition)
+        if (hasParams && paramsArray != null)
+        {
+            var specSection = new VBoxContainer();
+            specSection.AddThemeConstantOverride("separation", (int)(8 * edScale));
+            _detailsVBox.AddChild(specSection);
+
+            var specTitle = new Label { Text = "Parameter List", ThemeTypeVariation = "HeaderSmall" };
+            specSection.AddChild(specTitle);
+
+            BuildParameterSpecTree(specSection, paramsArray);
+        }
+
+        // 4. Audition Section
+        var auditionSection = new VBoxContainer();
+        auditionSection.AddThemeConstantOverride("separation", (int)(8 * edScale));
+        _detailsVBox.AddChild(auditionSection);
+
+        var auditionTitle = new Label { Text = "Audition", ThemeTypeVariation = "HeaderSmall" };
+        auditionSection.AddChild(auditionTitle);
+
+        var transportMargin = new MarginContainer();
+        transportMargin.AddThemeConstantOverride("margin_left", (int)(4 * edScale));
+        auditionSection.AddChild(transportMargin);
+
+        var transportHBox = new HBoxContainer();
+        transportHBox.AddThemeConstantOverride("separation", (int)(8 * edScale));
+        transportMargin.AddChild(transportHBox);
+
+        _playBtn = new Button
+        {
+            Icon = GetEditorThemeIcon("MainPlay"),
+            Text = "Play",
+            TooltipText = "Play / Pause Preview (Space)",
+            FocusMode = Control.FocusModeEnum.None
+        };
+        _playBtn.Pressed += () =>
+        {
+            if (_previewInstance is { IsDisposed: false, IsValid: true })
+                TogglePausePreview();
+            else if (!string.IsNullOrEmpty(_selectedEventPath))
+                PlayPreview(_selectedEventPath);
+        };
+        transportHBox.AddChild(_playBtn);
+
+        _stopBtn = new Button
+        {
+            Icon = GetEditorThemeIcon("Stop"),
+            Text = "Stop",
+            TooltipText = "Stop Preview",
+            Disabled = true,
+            FocusMode = Control.FocusModeEnum.None
+        };
+        _stopBtn.Pressed += StopPreview;
+        transportHBox.AddChild(_stopBtn);
+
+        // 5. Live Parameters Section (if parameters exist)
+        if (hasParams && paramsArray != null)
+        {
+            var paramsSection = new VBoxContainer();
+            paramsSection.AddThemeConstantOverride("separation", (int)(8 * edScale));
+            _detailsVBox.AddChild(paramsSection);
+
+            var paramsTitle = new Label { Text = "Parameters", ThemeTypeVariation = "HeaderSmall" };
+            paramsSection.AddChild(paramsTitle);
+
+            var liveParamsVBox = new VBoxContainer();
+            liveParamsVBox.AddThemeConstantOverride("separation", (int)(6 * edScale));
+            paramsSection.AddChild(liveParamsVBox);
 
             foreach (var pVal in paramsArray)
             {
                 var pMeta = pVal.AsGodotDictionary();
-                var pName = pMeta["name"].AsString();
-                var min = pMeta["min"].AsSingle();
-                var max = pMeta["max"].AsSingle();
-                var def = pMeta["default"].AsSingle();
-
-                grid.AddChild(new Label { Text = pName });
-
-                var idContainer = new HBoxContainer();
-                idContainer.AddThemeConstantOverride("separation", 5);
-                grid.AddChild(idContainer);
-
-                var pId = pMeta.ContainsKey("id") ? pMeta["id"].AsString() : "";
-                var idLbl = new Label { Text = pId };
-                idLbl.AddThemeColorOverride("font_color", new Color(0.8f, 0.8f, 0.8f));
-                idContainer.AddChild(idLbl);
-
-                var copyIdBtn = new Button
-                {
-                    Icon = GetEditorThemeIcon("ActionCopy"),
-                    TooltipText = "Copy Parameter ID"
-                };
-                StyleCopyButton(copyIdBtn);
-                copyIdBtn.Pressed += () => DisplayServer.ClipboardSet(pId);
-                idContainer.AddChild(copyIdBtn);
-
-                var isGlobal = pMeta.ContainsKey("is_global") && pMeta["is_global"].AsBool();
-                var isDiscrete = pMeta.ContainsKey("is_discrete") && pMeta["is_discrete"].AsBool();
-                var isLabeled = pMeta.ContainsKey("is_labeled") && pMeta["is_labeled"].AsBool();
-                var labels = pMeta.ContainsKey("labels") ? pMeta["labels"].AsGodotArray() : null;
-
-                string FormatParamValue(float val)
-                {
-                    var intVal = (int)Math.Round(val);
-                    if (isLabeled && labels != null && intVal >= 0 && intVal < labels.Count)
-                        return $"{labels[intVal]} ({intVal})";
-                    return isDiscrete ? intVal.ToString() : val.ToString("F2");
-                }
-
-                var typeLbl = new Label { Text = pMeta["type"].AsString() };
-                typeLbl.AddThemeColorOverride("font_color", new Color(0.7f, 0.7f, 0.7f));
-                grid.AddChild(typeLbl);
-
-                var minLbl = new Label { Text = isLabeled ? "0" : (isDiscrete ? ((int)min).ToString() : min.ToString("F2")) };
-                minLbl.AddThemeColorOverride("font_color", new Color(0.7f, 0.7f, 0.7f));
-                grid.AddChild(minLbl);
-
-                var maxValDisplay = isLabeled && labels is { Count: > 0 } ? (labels.Count - 1).ToString() : (isDiscrete ? ((int)max).ToString() : max.ToString("F2"));
-                var maxLbl = new Label { Text = maxValDisplay };
-                maxLbl.AddThemeColorOverride("font_color", new Color(0.7f, 0.7f, 0.7f));
-                grid.AddChild(maxLbl);
-
-                var defLbl = new Label { Text = FormatParamValue(def) };
-                defLbl.AddThemeColorOverride("font_color", new Color(0.7f, 0.7f, 0.7f));
-                grid.AddChild(defLbl);
-
-                // Parameter Test Slider
-                var sliderContainer = new HBoxContainer { CustomMinimumSize = new Vector2(180, 0) };
-                var sliderMax = isLabeled && labels is { Count: > 0 } ? labels.Count - 1 : max;
-                var slider = new HSlider
-                {
-                    MinValue = min,
-                    MaxValue = sliderMax,
-                    Value = def,
-                    Step = (isDiscrete || isLabeled) ? 1.0 : ((max - min) > 10 ? 1.0 : 0.01),
-                    Rounded = isDiscrete || isLabeled,
-                    SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
-                    SizeFlagsVertical = Control.SizeFlags.ShrinkCenter
-                };
-                var valDisplay = new Label { Text = FormatParamValue(def), CustomMinimumSize = new Vector2(60, 0) };
-                valDisplay.AddThemeColorOverride("font_color", new Color(0.9f, 0.9f, 0.9f));
-                var paramCaptured = pName;
-                var isGlobalCaptured = isGlobal;
-                slider.ValueChanged += (v) =>
-                {
-                    var intVal = (int)Math.Round(v);
-                    if (isLabeled && labels != null && intVal >= 0 && intVal < labels.Count)
-                    {
-                        valDisplay.Text = $"{labels[intVal]} ({intVal})";
-                    }
-                    else if (isDiscrete)
-                    {
-                        valDisplay.Text = intVal.ToString();
-                    }
-                    else
-                    {
-                        valDisplay.Text = ((float)v).ToString("F2");
-                    }
-
-                    var setVal = isDiscrete || isLabeled ? intVal : (float)v;
-
-                    if (isGlobalCaptured)
-                    {
-                        try
-                        {
-                            FmodServer.Parameters.Set(paramCaptured, setVal);
-                        }
-                        catch (FmodException) {}
-                    }
-                    else if (_previewInstance is { IsDisposed: false, IsValid: true })
-                    {
-                        try
-                        {
-                            _previewInstance.SetParameterByName(paramCaptured, setVal);
-                        }
-                        catch (FmodException) {}
-                    }
-                };
-                sliderContainer.AddChild(slider);
-                sliderContainer.AddChild(valDisplay);
-                grid.AddChild(sliderContainer);
-                _paramSliders[pName] = (slider, isGlobal);
+                BuildLiveParameterControl(liveParamsVBox, pMeta);
             }
         }
     }
 
-    private static void AddDetailRow(VBoxContainer parent, string title, string value, string? copyText = null)
+    private void AddPropertyRow(VBoxContainer parent, string labelText, string valueText, string? copyText = null)
     {
-        var container = new HBoxContainer();
-        container.AddThemeConstantOverride("separation", 10);
-        parent.AddChild(container);
+        var edScale = GetEditorScale();
+        var row = new HBoxContainer();
+        row.AddThemeConstantOverride("separation", (int)(8 * edScale));
+        parent.AddChild(row);
 
-        var titleLabel = new Label { Text = title, CustomMinimumSize = new Vector2(50, 0) };
-        titleLabel.AddThemeColorOverride("font_color", new Color(0.5f, 0.5f, 0.5f));
-        titleLabel.AddThemeFontSizeOverride("font_size", 13);
-        container.AddChild(titleLabel);
-
-        var valueLabel = new Label
+        var label = new Label
         {
-            Text = value,
-            SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
-            CustomMinimumSize = new Vector2(50, 0),
-            AutowrapMode = TextServer.AutowrapMode.WordSmart
+            Text = labelText,
+            CustomMinimumSize = new Vector2(70 * edScale, 0),
+            SizeFlagsVertical = Control.SizeFlags.ShrinkCenter
         };
-        valueLabel.AddThemeColorOverride("font_color", new Color(0.8f, 0.8f, 0.8f));
-        valueLabel.AddThemeFontSizeOverride("font_size", 13);
-        container.AddChild(valueLabel);
+        label.Modulate = new Color(1, 1, 1, 0.65f);
+        row.AddChild(label);
 
-        if (copyText != null)
+        var lineEdit = new LineEdit
+        {
+            Text = valueText,
+            Editable = false,
+            SelectingEnabled = true,
+            SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
+            CaretColumn = 0
+        };
+        row.AddChild(lineEdit);
+
+        if (!string.IsNullOrEmpty(copyText))
         {
             var copyBtn = new Button
             {
                 Icon = GetEditorThemeIcon("ActionCopy"),
-                TooltipText = $"Copy {title.TrimEnd(':')}"
+                Flat = true,
+                TooltipText = $"Copy {labelText}",
+                FocusMode = Control.FocusModeEnum.None
             };
-            StyleCopyButton(copyBtn);
             copyBtn.Pressed += () => DisplayServer.ClipboardSet(copyText);
-            container.AddChild(copyBtn);
+            row.AddChild(copyBtn);
         }
     }
 
-    private static Label CreateHeaderLabel(string text)
+    private void BuildLiveParameterControl(VBoxContainer parent, Dictionary pMeta)
     {
-        var label = new Label { Text = text };
-        label.AddThemeColorOverride("font_color", new Color(0.7f, 0.7f, 0.7f));
-        return label;
-    }
+        var edScale = GetEditorScale();
+        var pName = pMeta["name"].AsString();
+        var min = pMeta["min"].AsSingle();
+        var max = pMeta["max"].AsSingle();
+        var def = pMeta["default"].AsSingle();
+        var isGlobal = pMeta.ContainsKey("is_global") && pMeta["is_global"].AsBool();
+        var isDiscrete = pMeta.ContainsKey("is_discrete") && pMeta["is_discrete"].AsBool();
+        var isLabeled = pMeta.ContainsKey("is_labeled") && pMeta["is_labeled"].AsBool();
+        var labels = pMeta.ContainsKey("labels") ? pMeta["labels"].AsGodotArray() : null;
 
-    private static void StyleCopyButton(Button btn)
-    {
-        btn.Flat = false;
-        var darkColor3 = GetEditorThemeColor("dark_color_3", new Color(0.18f, 0.18f, 0.18f));
-        var darkColor1 = GetEditorThemeColor("dark_color_1", new Color(0.15f, 0.15f, 0.15f));
+        var row = new HBoxContainer();
+        row.AddThemeConstantOverride("separation", (int)(8 * edScale));
+        parent.AddChild(row);
 
-        btn.AddThemeStyleboxOverride("normal", CreateStyle(darkColor3));
-        btn.AddThemeStyleboxOverride("hover", CreateStyle(darkColor1));
-        btn.AddThemeStyleboxOverride("pressed", CreateStyle(darkColor1));
-        return;
-
-        StyleBoxFlat CreateStyle(Color color)
+        var nameLabel = new Label
         {
-            return new StyleBoxFlat
+            Text = isGlobal ? $"{pName} (Global)" : pName,
+            CustomMinimumSize = new Vector2(140 * edScale, 0),
+            SizeFlagsVertical = Control.SizeFlags.ShrinkCenter,
+            ClipText = true,
+            TooltipText = isGlobal ? $"{pName} (Global Parameter)" : pName
+        };
+        nameLabel.Modulate = isGlobal 
+            ? new Color(0.4f, 0.75f, 1.0f) 
+            : new Color(1, 1, 1, 0.85f);
+        
+        row.AddChild(nameLabel);
+
+        if (isLabeled && labels is { Count: > 0 })
+        {
+            var opt = new OptionButton
             {
-                BgColor = color,
-                CornerRadiusTopLeft = 4,
-                CornerRadiusTopRight = 4,
-                CornerRadiusBottomLeft = 4,
-                CornerRadiusBottomRight = 4,
-                ContentMarginLeft = 6,
-                ContentMarginRight = 6,
-                ContentMarginTop = 4,
-                ContentMarginBottom = 4
+                SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
+                FocusMode = Control.FocusModeEnum.None
+            };
+            for (var i = 0; i < labels.Count; i++) opt.AddItem(labels[i].AsString(), i);
+            var defIdx = Mathf.Clamp((int)Math.Round(def), 0, labels.Count - 1);
+            opt.Select(defIdx);
+
+            var paramCaptured = pName;
+            var isGlobalCaptured = isGlobal;
+            opt.ItemSelected += idx => { SetParameterValue(paramCaptured, idx, isGlobalCaptured); };
+            row.AddChild(opt);
+
+            var revertBtn = new Button
+            {
+                Icon = GetEditorThemeIcon("Reload"),
+                Flat = true,
+                TooltipText = "Reset to default value",
+                FocusMode = Control.FocusModeEnum.None
+            };
+            revertBtn.Pressed += () =>
+            {
+                opt.Select(defIdx);
+                SetParameterValue(paramCaptured, def, isGlobalCaptured);
+            };
+            row.AddChild(revertBtn);
+
+            _paramControls[pName] = new ParameterLiveControl
+            {
+                IsGlobal = isGlobal,
+                IsLabeled = true,
+                OptionButton = opt,
+                DefaultValue = def
+            };
+        }
+        else
+        {
+            var slider = new HSlider
+            {
+                MinValue = min,
+                MaxValue = max,
+                Value = def,
+                Step = isDiscrete ? 1.0 : max - min > 10 ? 1.0 : 0.01,
+                Rounded = isDiscrete,
+                SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
+                SizeFlagsVertical = Control.SizeFlags.ShrinkCenter,
+                FocusMode = Control.FocusModeEnum.None
+            };
+
+            var valLabel = new Label
+            {
+                Text = isDiscrete ? ((int)def).ToString() : def.ToString("F2"),
+                CustomMinimumSize = new Vector2(45 * edScale, 0),
+                HorizontalAlignment = HorizontalAlignment.Right,
+                SizeFlagsVertical = Control.SizeFlags.ShrinkCenter
+            };
+            valLabel.Modulate = new Color(1, 1, 1, 0.85f);
+
+            var paramCaptured = pName;
+            var isGlobalCaptured = isGlobal;
+            slider.ValueChanged += v =>
+            {
+                valLabel.Text = isDiscrete ? ((int)v).ToString() : ((float)v).ToString("F2");
+                SetParameterValue(paramCaptured, (float)v, isGlobalCaptured);
+            };
+
+            row.AddChild(slider);
+            row.AddChild(valLabel);
+
+            var revertBtn = new Button
+            {
+                Icon = GetEditorThemeIcon("Reload"),
+                Flat = true,
+                TooltipText = "Reset to default value",
+                FocusMode = Control.FocusModeEnum.None
+            };
+            revertBtn.Pressed += () =>
+            {
+                slider.Value = def;
+                valLabel.Text = isDiscrete ? ((int)def).ToString() : def.ToString("F2");
+                SetParameterValue(paramCaptured, def, isGlobalCaptured);
+            };
+            row.AddChild(revertBtn);
+
+            _paramControls[pName] = new ParameterLiveControl
+            {
+                IsGlobal = isGlobal,
+                IsLabeled = false,
+                Slider = slider,
+                ValueLabel = valLabel,
+                DefaultValue = def,
+                IsDiscrete = isDiscrete
             };
         }
     }
 
-    private void ShowError(string message)
+    private void SetParameterValue(string paramName, float val, bool isGlobal)
     {
-        ClearChildren(_detailsPanel);
-        var errorLabel = new Label { Text = message };
-        errorLabel.AddThemeColorOverride("font_color", new Color(1.0f, 0.3f, 0.3f));
-        _detailsPanel.AddChild(errorLabel);
+        if (isGlobal)
+            try
+            {
+                FmodServer.Parameters.Set(paramName, val);
+            }
+            catch (FmodException)
+            {
+            }
+        else if (_previewInstance is { IsDisposed: false, IsValid: true })
+            try
+            {
+                _previewInstance.SetParameterByName(paramName, val);
+            }
+            catch (FmodException)
+            {
+            }
+    }
+
+    private void BuildParameterSpecTree(VBoxContainer parent, Array paramsArray)
+    {
+        var edScale = GetEditorScale();
+        var tree = new Tree
+        {
+            ThemeTypeVariation = "TreeTable",
+            Columns = 5,
+            HideRoot = true,
+            SelectMode = Tree.SelectModeEnum.Row
+        };
+        tree.SetColumnTitlesVisible(true);
+
+        tree.SetColumnTitle(0, "Name");
+        tree.SetColumnTitle(1, "Type");
+        tree.SetColumnTitle(2, "Range / Labels");
+        tree.SetColumnTitle(3, "Default");
+        tree.SetColumnTitle(4, "ID");
+
+        tree.SetColumnTitleAlignment(0, HorizontalAlignment.Left);
+        tree.SetColumnTitleAlignment(1, HorizontalAlignment.Left);
+        tree.SetColumnTitleAlignment(2, HorizontalAlignment.Left);
+        tree.SetColumnTitleAlignment(3, HorizontalAlignment.Left);
+        tree.SetColumnTitleAlignment(4, HorizontalAlignment.Left);
+
+        tree.SetColumnExpand(0, true);
+        tree.SetColumnExpand(1, false);
+        tree.SetColumnExpand(2, true);
+        tree.SetColumnExpand(3, false);
+        tree.SetColumnExpand(4, false);
+
+        tree.SetColumnCustomMinimumWidth(1, (int)(80 * edScale));
+        tree.SetColumnCustomMinimumWidth(3, (int)(70 * edScale));
+        tree.SetColumnCustomMinimumWidth(4, (int)(120 * edScale));
+
+        var rowHeight = (int)(26 * edScale);
+        var targetHeight = Math.Min(180 * edScale, (paramsArray.Count + 1) * rowHeight + 10);
+        tree.CustomMinimumSize = new Vector2(0, targetHeight);
+
+        var root = tree.CreateItem();
+
+        foreach (var pVal in paramsArray)
+        {
+            var pMeta = pVal.AsGodotDictionary();
+            var item = tree.CreateItem(root);
+
+            var pName = pMeta["name"].AsString();
+            var pId = pMeta.ContainsKey("id") ? pMeta["id"].AsString() : "";
+            var pType = pMeta["type"].AsString();
+            var min = pMeta["min"].AsSingle();
+            var max = pMeta["max"].AsSingle();
+            var def = pMeta["default"].AsSingle();
+            var isDiscrete = pMeta.ContainsKey("is_discrete") && pMeta["is_discrete"].AsBool();
+            var isLabeled = pMeta.ContainsKey("is_labeled") && pMeta["is_labeled"].AsBool();
+            var labels = pMeta.ContainsKey("labels") ? pMeta["labels"].AsGodotArray() : null;
+
+            string rangeStr;
+            if (isLabeled && labels is { Count: > 0 })
+            {
+                var labelStrings = new List<string>();
+                foreach (var l in labels) labelStrings.Add(l.AsString());
+                rangeStr = string.Join(", ", labelStrings);
+            }
+            else if (isDiscrete)
+            {
+                rangeStr = $"{(int)min} .. {(int)max}";
+            }
+            else
+            {
+                rangeStr = $"{min:F2} .. {max:F2}";
+            }
+
+            string defStr;
+            if (isLabeled && labels is { Count: > 0 })
+            {
+                var defIdx = Mathf.Clamp((int)Math.Round(def), 0, labels.Count - 1);
+                defStr = labels[defIdx].AsString();
+            }
+            else
+            {
+                defStr = isDiscrete ? ((int)def).ToString() : def.ToString("F2");
+            }
+
+            item.SetText(0, pName);
+            item.AddButton(0, GetEditorThemeIcon("ActionCopy"), 0, false, "Copy Parameter Name");
+            item.SetText(1, pType);
+            item.SetText(2, rangeStr);
+            item.SetText(3, defStr);
+            item.SetText(4, pId);
+
+            if (!string.IsNullOrEmpty(pId))
+                item.AddButton(4, GetEditorThemeIcon("ActionCopy"), 0, false, "Copy Parameter ID");
+        }
+
+        tree.ButtonClicked += (item, col, _, _) =>
+        {
+            if (item == null) return;
+            switch (col)
+            {
+                case 0:
+                {
+                    var nameText = item.GetText(0);
+                    if (!string.IsNullOrEmpty(nameText)) DisplayServer.ClipboardSet(nameText);
+                    break;
+                }
+                case 4:
+                {
+                    var idText = item.GetText(4);
+                    if (!string.IsNullOrEmpty(idText)) DisplayServer.ClipboardSet(idText);
+                    break;
+                }
+            }
+        };
+
+        parent.AddChild(tree);
+    }
+
+    private void ShowWarning(string message)
+    {
+        ClearChildren(_detailsVBox);
+        var centerVBox = new VBoxContainer
+        {
+            SizeFlagsVertical = Control.SizeFlags.ExpandFill,
+            Alignment = BoxContainer.AlignmentMode.Center
+        };
+        var errorLabel = new Label
+        {
+            Text = message,
+            HorizontalAlignment = HorizontalAlignment.Center
+        };
+        errorLabel.AddThemeColorOverride("font_color",
+            GetEditorThemeColor("warning_color", new Color(1.0f, 0.75f, 0.3f)));
+        centerVBox.AddChild(errorLabel);
+        _detailsVBox.AddChild(centerVBox);
     }
 
     private static void ClearChildren(Node node)
@@ -668,9 +1111,13 @@ public partial class FmodProjectExplorer : Window
                 if (_previewInstance.IsValid) _previewInstance.Stop(Fmod.Studio.StopMode.Immediate);
                 _previewInstance.Dispose();
             }
-            catch (FmodException) {}
+            catch (FmodException)
+            {
+            }
+
             _previewInstance = null;
         }
+
         _isPreviewPaused = false;
         UpdateTransportButtonStates();
     }
@@ -685,20 +1132,13 @@ public partial class FmodProjectExplorer : Window
             var desc = FmodServer.Instance.FmodStudioSystem.GetEvent(eventPath);
             _previewInstance = desc.CreateInstance();
 
-            foreach (var kvp in _paramSliders)
+            foreach (var kvp in _paramControls)
             {
-                if (GodotObject.IsInstanceValid(kvp.Value.Slider))
-                {
-                    var paramVal = (float)kvp.Value.Slider.Value;
-                    if (kvp.Value.IsGlobal)
-                    {
-                        FmodServer.Parameters.Set(kvp.Key, paramVal);
-                    }
-                    else
-                    {
-                        _previewInstance.SetParameterByName(kvp.Key, paramVal);
-                    }
-                }
+                var paramVal = kvp.Value.GetCurrentValue();
+                if (kvp.Value.IsGlobal)
+                    FmodServer.Parameters.Set(kvp.Key, paramVal);
+                else
+                    _previewInstance.SetParameterByName(kvp.Key, paramVal);
             }
 
             _previewInstance.Start();
@@ -717,7 +1157,7 @@ public partial class FmodProjectExplorer : Window
         try
         {
             _isPreviewPaused = !_isPreviewPaused;
-            _previewInstance.Paused =  _isPreviewPaused;
+            _previewInstance.Paused = _isPreviewPaused;
             UpdateTransportButtonStates();
         }
         catch
@@ -728,19 +1168,39 @@ public partial class FmodProjectExplorer : Window
 
     private void UpdateTransportButtonStates()
     {
-        if (_playBtn != null && GodotObject.IsInstanceValid(_playBtn))
+        var isPlaying = _previewInstance is { IsDisposed: false, IsValid: true };
+        if (_playBtn != null && IsInstanceValid(_playBtn))
         {
-            _playBtn.Disabled = _previewInstance is { IsDisposed: false } && !_isPreviewPaused;
+            if (isPlaying && !_isPreviewPaused)
+            {
+                _playBtn.Icon = GetEditorThemeIcon("Pause");
+                _playBtn.Text = "Pause";
+                _playBtn.TooltipText = "Pause Preview (Space)";
+            }
+            else if (isPlaying && _isPreviewPaused)
+            {
+                _playBtn.Icon = GetEditorThemeIcon("MainPlay");
+                _playBtn.Text = "Resume";
+                _playBtn.TooltipText = "Resume Preview (Space)";
+            }
+            else
+            {
+                _playBtn.Icon = GetEditorThemeIcon("MainPlay");
+                _playBtn.Text = "Play";
+                _playBtn.TooltipText = "Play Preview (Space)";
+            }
         }
-        if (_pauseBtn != null && GodotObject.IsInstanceValid(_pauseBtn))
-        {
-            _pauseBtn.Disabled = _previewInstance == null || _previewInstance.IsDisposed;
-            _pauseBtn.Text = _isPreviewPaused ? "Resume" : "Pause";
-        }
-        if (_stopBtn != null && GodotObject.IsInstanceValid(_stopBtn))
-        {
-            _stopBtn.Disabled = _previewInstance == null || _previewInstance.IsDisposed;
-        }
+
+        if (_stopBtn != null && IsInstanceValid(_stopBtn)) _stopBtn.Disabled = !isPlaying;
+    }
+
+    private void OnRefreshPressed()
+    {
+        StopPreview();
+        _paramControls.Clear();
+        if (FmodServer.Instance != null) FmodServer.Instance.RefreshBanks();
+        PopulateTree(_filterInput?.Text ?? "");
+        ShowEmptyState();
     }
 
     private void OnGenerateConstantsPressed()
@@ -752,23 +1212,40 @@ public partial class FmodProjectExplorer : Window
             FmodDiagnostics.LogError(result.Message);
     }
 
-    private void OnCloseRequested()
+    private void OnDialogClosed()
     {
         StopPreview();
-        _paramSliders.Clear();
-        QueueFree();
+        SaveDialogBounds();
+        Hide();
     }
 
     public override void _ExitTree()
     {
         FmodServer.BanksReloaded -= OnBanksReloaded;
         StopPreview();
-        _paramSliders.Clear();
+        _paramControls.Clear();
     }
 
     private void OnBanksReloaded()
     {
-        Callable.From(() => PopulateTree("")).CallDeferred();
+        Callable.From(() => PopulateTree(_filterInput?.Text ?? "")).CallDeferred();
+    }
+
+    private sealed class ParameterLiveControl
+    {
+        public bool IsGlobal { get; init; }
+        public bool IsLabeled { get; init; }
+        public bool IsDiscrete { get; init; }
+        public float DefaultValue { get; init; }
+        public HSlider? Slider { get; init; }
+        public Label? ValueLabel { get; init; }
+        public OptionButton? OptionButton { get; init; }
+
+        public float GetCurrentValue()
+        {
+            if (IsLabeled && OptionButton != null) return OptionButton.Selected;
+            return Slider != null ? (float)Slider.Value : DefaultValue;
+        }
     }
 
     [Tool]
@@ -791,22 +1268,14 @@ public partial class FmodProjectExplorer : Window
                     var path = meta.TryGetValue("path", out var p) ? p.AsString() : "";
                     var guid = meta.TryGetValue("guid", out var g) ? g.AsString() : "";
 
-                    var previewPanel = new PanelContainer();
-                    previewPanel.AddThemeStyleboxOverride("panel", new StyleBoxFlat
+                    var preview = new Button
                     {
-                        BgColor = new Color(0.12f, 0.12f, 0.12f, 0.9f),
-                        CornerRadiusTopLeft = 4,
-                        CornerRadiusTopRight = 4,
-                        CornerRadiusBottomLeft = 4,
-                        CornerRadiusBottomRight = 4,
-                        ContentMarginLeft = 6,
-                        ContentMarginRight = 6,
-                        ContentMarginTop = 4,
-                        ContentMarginBottom = 4
-                    });
-                    var previewLabel = new Label { Text = $"🎵 {path}" };
-                    previewPanel.AddChild(previewLabel);
-                    SetDragPreview(previewPanel);
+                        Flat = true,
+                        Icon = item.GetIcon(0),
+                        Text = item.GetText(0),
+                        MouseFilter = MouseFilterEnum.Ignore
+                    };
+                    SetDragPreview(preview);
 
                     return new Dictionary
                     {
@@ -821,22 +1290,14 @@ public partial class FmodProjectExplorer : Window
                     var guid = meta.TryGetValue("guid", out var g) ? g.AsString() : "";
                     var name = item.GetText(0);
 
-                    var previewPanel = new PanelContainer();
-                    previewPanel.AddThemeStyleboxOverride("panel", new StyleBoxFlat
+                    var preview = new Button
                     {
-                        BgColor = new Color(0.12f, 0.12f, 0.12f, 0.9f),
-                        CornerRadiusTopLeft = 4,
-                        CornerRadiusTopRight = 4,
-                        CornerRadiusBottomLeft = 4,
-                        CornerRadiusBottomRight = 4,
-                        ContentMarginLeft = 6,
-                        ContentMarginRight = 6,
-                        ContentMarginTop = 4,
-                        ContentMarginBottom = 4
-                    });
-                    var previewLabel = new Label { Text = $"📦 {name}" };
-                    previewPanel.AddChild(previewLabel);
-                    SetDragPreview(previewPanel);
+                        Flat = true,
+                        Icon = item.GetIcon(0),
+                        Text = name,
+                        MouseFilter = MouseFilterEnum.Ignore
+                    };
+                    SetDragPreview(preview);
 
                     return new Dictionary
                     {

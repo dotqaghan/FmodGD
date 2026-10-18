@@ -24,4 +24,3 @@ project/assembly_name="FmodGD"
 [editor_plugins]
 
 enabled=PackedStringArray("res://addons/FmodGD/plugin.cfg")
-
