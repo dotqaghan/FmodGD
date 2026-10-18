@@ -24,3 +24,7 @@ godot_run.log
 # OS
 .DS_Store
 Thumbs.db
+
+# Generated
+*.g.cs
+*.g.cs.uid
