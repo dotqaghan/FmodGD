@@ -3,13 +3,13 @@ using System.Collections.Generic;
 using Addons.FmodGD.Interop;
 using Addons.FmodGD.Studio;
 using Godot;
-using Godot.Collections;
 
 // ReSharper disable once CheckNamespace
 namespace Addons.FmodGD;
 
 /// <summary>
-///     Core non-spatial FMOD Event emitter node. Handles event lifetime, game triggers, callbacks, and volume.
+///     Core non-spatial FMOD Event emitter node (BGM, UI sounds, global ambiance).
+///     Handles event lifetime, triggers, callbacks, and volume.
 /// </summary>
 [Tool]
 [GlobalClass]
@@ -40,9 +40,40 @@ public partial class FmodEventEmitter : Node, IFmodEventEmitter
             EmitSignal(SignalName.EventStateChanged, type);
     }
 
+    #region Primary Setup
+
+    /// <summary>
+    ///     The FMOD Studio event to play.
+    /// </summary>
+    [Export]
+    public FmodEventReference? Event
+    {
+        get => Playback.Event;
+        set
+        {
+            Playback.Event = value;
+            UpdateConfigurationWarnings();
+        }
+    }
+
+    /// <summary>
+    ///     Master volume of this emitter instance (0.0 to 1.0).
+    /// </summary>
+    [Export(PropertyHint.Range, "0.0,1.0,0.05")]
+    public float Volume
+    {
+        get => Playback.Volume;
+        set => Playback.Volume = value;
+    }
+
+    #endregion
+
+    #region Triggers
+
     /// <summary>
     ///     Game event that starts audio playback.
     /// </summary>
+    [ExportGroup("Triggers")]
     [Export]
     public FmodTriggerEvent PlayOn
     {
@@ -51,6 +82,7 @@ public partial class FmodEventEmitter : Node, IFmodEventEmitter
         {
             Playback.PlayOn = value;
             UpdateConfigurationWarnings();
+            NotifyPropertyListChanged();
         }
     }
 
@@ -61,21 +93,17 @@ public partial class FmodEventEmitter : Node, IFmodEventEmitter
     public FmodTriggerEvent StopOn
     {
         get => Playback.StopOn;
-        set => Playback.StopOn = value;
+        set
+        {
+            Playback.StopOn = value;
+            NotifyPropertyListChanged();
+        }
     }
 
     /// <summary>
-    ///     Play event on startup (_Ready). Aliases PlayOn = FmodTriggerEvent.Ready.
+    ///     Optional trigger source node. If unassigned, automatically detects parent node.
     /// </summary>
-    public bool Autoplay
-    {
-        get => Playback.Autoplay;
-        set => Playback.Autoplay = value;
-    }
-
-    /// <summary>
-    ///     Optional trigger source node. If unassigned, automatically detects parent node (Area3D/2D, Button, etc.).
-    /// </summary>
+    [ExportSubgroup("Trigger Filtering")]
     [Export]
     public Node? TriggerSource
     {
@@ -88,7 +116,7 @@ public partial class FmodEventEmitter : Node, IFmodEventEmitter
     }
 
     /// <summary>
-    ///     Optional group name filter for physics/area collision triggers (e.g. "player").
+    ///     Optional group name filter for triggers (e.g. "player").
     /// </summary>
     [Export]
     public string TargetGroup
@@ -98,7 +126,7 @@ public partial class FmodEventEmitter : Node, IFmodEventEmitter
     }
 
     /// <summary>
-    ///     Optional explicit node filter for collision triggers.
+    ///     Optional explicit node filter for triggers.
     /// </summary>
     [Export]
     public Node? TargetNode
@@ -117,18 +145,61 @@ public partial class FmodEventEmitter : Node, IFmodEventEmitter
         set => Playback.TriggerHelper.TriggerOnce = value;
     }
 
-    public FmodEventPlayback Playback { get; }
+    #endregion
 
+    #region Parameters
+
+    /// <summary>
+    ///     Initial parameter value overrides applied whenever this event starts.
+    /// </summary>
+    [ExportGroup("Parameters")]
     [Export]
-    public FmodEventReference? Event
+    public Godot.Collections.Dictionary<string, float> InitialParameters
     {
-        get => Playback.Event;
-        set
-        {
-            Playback.Event = value;
-            UpdateConfigurationWarnings();
-        }
+        get => Playback.InitialParameters;
+        set => Playback.InitialParameters = value;
     }
+
+    #endregion
+
+    #region Advanced
+
+    /// <summary>
+    ///     Whether fading out is allowed when stopping. If false, audio stops immediately.
+    /// </summary>
+    [ExportGroup("Advanced")]
+    [Export]
+    public bool AllowFadeout
+    {
+        get => Playback.AllowFadeout;
+        set => Playback.AllowFadeout = value;
+    }
+
+    /// <summary>
+    ///     If true, queue_frees this node automatically once playback finishes.
+    /// </summary>
+    [Export]
+    public bool AutoRelease
+    {
+        get => Playback.AutoRelease;
+        set => Playback.AutoRelease = value;
+    }
+
+    /// <summary>
+    ///     Preloads the non-streaming sample data for this event during startup.
+    /// </summary>
+    [Export]
+    public bool PreloadSamples
+    {
+        get => Playback.PreloadSamples;
+        set => Playback.PreloadSamples = value;
+    }
+
+    #endregion
+
+    #region API Properties & Methods
+
+    public FmodEventPlayback Playback { get; }
 
     public string EventPath
     {
@@ -142,136 +213,43 @@ public partial class FmodEventEmitter : Node, IFmodEventEmitter
         set => Playback.EventGuid = value;
     }
 
-    [Export(PropertyHint.Range, "0.0,1.0,0.05")]
-    public float Volume
+    public bool Autoplay
     {
-        get => Playback.Volume;
-        set => Playback.Volume = value;
+        get => Playback.Autoplay;
+        set => Playback.Autoplay = value;
     }
 
-    [Export]
-    public bool AutoRelease
-    {
-        get => Playback.AutoRelease;
-        set => Playback.AutoRelease = value;
-    }
-
-    [Export]
     public bool PreloadEvent
     {
         get => Playback.PreloadEvent;
         set => Playback.PreloadEvent = value;
     }
 
-    [Export]
-    public bool AllowFadeout
-    {
-        get => Playback.AllowFadeout;
-        set => Playback.AllowFadeout = value;
-    }
-
     public FmodEventInstance? FmodEventInstance => Playback.FmodEventInstance;
 
-    public void Play()
-    {
-        Playback.Play();
-    }
+    public void Play() => Playback.Play();
+    public void PlayOneShot() => Playback.PlayOneShot();
+    public void Stop(bool allowFadeOut = true) => Playback.Stop(allowFadeOut);
+    public void Stop(Fmod.Studio.StopMode mode) => Playback.Stop(mode);
+    public void KeyOff() => Playback.KeyOff();
+    public void SetPaused(bool paused) => Playback.SetPaused(paused);
+    public bool IsPaused() => Playback.IsPaused();
 
-    public void Stop(bool allowFadeOut = true)
-    {
-        Playback.Stop(allowFadeOut);
-    }
-
-    public void Stop(Fmod.Studio.StopMode mode)
-    {
-        Playback.Stop(mode);
-    }
-
-    public void KeyOff()
-    {
-        Playback.KeyOff();
-    }
-
-    public void SetParameter(string name, float value, bool ignoreSeekSpeed = false)
-    {
+    public void SetParameter(string name, float value, bool ignoreSeekSpeed = false) =>
         Playback.SetParameter(name, value, ignoreSeekSpeed);
-    }
 
-    public float GetParameter(string name)
-    {
-        return Playback.GetParameter(name);
-    }
+    public float GetParameter(string name) => Playback.GetParameter(name);
 
-    public void SetParameter(ulong id, float value, bool ignoreSeekSpeed = false)
-    {
+    public void SetParameter(ulong id, float value, bool ignoreSeekSpeed = false) =>
         Playback.SetParameter(id, value, ignoreSeekSpeed);
-    }
 
-    public float GetParameter(ulong id)
-    {
-        return Playback.GetParameter(id);
-    }
-
-    public Fmod.Result GetEventDescription(out FmodEventDescription desc)
-    {
-        return Playback.GetEventDescription(out desc);
-    }
-
-    public bool TryGetEventDescription(out FmodEventDescription? desc)
-    {
-        return Playback.TryGetEventDescription(out desc);
-    }
-
-    public bool OverrideAttenuation
-    {
-        get => Playback.OverrideAttenuation;
-        set => Playback.OverrideAttenuation = value;
-    }
-
-    public float OverrideMinDistance
-    {
-        get => Playback.OverrideMinDistance;
-        set => Playback.OverrideMinDistance = value;
-    }
-
-    public float OverrideMaxDistance
-    {
-        get => Playback.OverrideMaxDistance;
-        set => Playback.OverrideMaxDistance = value;
-    }
-
-    public bool GetMinMaxDistance(out float min, out float max, out bool is3D)
-    {
-        return Playback.GetMinMaxDistance(out min, out max, out is3D);
-    }
-
-    public Fmod.Studio.PlaybackState GetPlaybackState()
-    {
-        return Playback.GetPlaybackState();
-    }
-
-    public bool IsPlaying()
-    {
-        return Playback.IsPlaying();
-    }
-
-    public override string[] _GetConfigurationWarnings()
-    {
-        var warnings = new List<string>();
-        if (Event == null || (string.IsNullOrEmpty(Event.Path) && string.IsNullOrEmpty(Event.Guid)))
-            warnings.Add("An FMOD event reference must be set for this emitter to play sound.");
-
-        if (PlayOn is FmodTriggerEvent.BodyEntered or FmodTriggerEvent.BodyExited or FmodTriggerEvent.AreaEntered
-            or FmodTriggerEvent.AreaExited)
-        {
-            var source = TriggerSource ?? GetParent();
-            if (source is not Area3D and not Area2D and not CollisionObject3D and not CollisionObject2D)
-                warnings.Add(
-                    $"Trigger event '{PlayOn}' requires TriggerSource or parent node to be an Area or CollisionObject.");
-        }
-
-        return [.. warnings];
-    }
+    public float GetParameter(ulong id) => Playback.GetParameter(id);
+    public Fmod.Result GetEventDescription(out FmodEventDescription desc) => Playback.GetEventDescription(out desc);
+    public bool TryGetEventDescription(out FmodEventDescription? desc) => Playback.TryGetEventDescription(out desc);
+    public Fmod.Studio.PlaybackState GetPlaybackState() => Playback.GetPlaybackState();
+    public bool IsPlaying() => Playback.IsPlaying();
+    public void SetupInstance(string? eventPath = null) => Playback.SetupInstance(eventPath);
+    public void DestroyInstance() => Playback.DestroyInstance();
 
     public event Action<Fmod.Studio.EventCallbackType, FmodEventInstance>? OnEventCallback
     {
@@ -289,6 +267,19 @@ public partial class FmodEventEmitter : Node, IFmodEventEmitter
     {
         add => Playback.OnInstanceCreated += value;
         remove => Playback.OnInstanceCreated -= value;
+    }
+
+    #endregion
+
+    #region Lifecycle & Engine Notifications
+
+    public override string[] _GetConfigurationWarnings()
+    {
+        var warnings = new List<string>();
+        if (Event == null || (string.IsNullOrEmpty(Event.Path) && string.IsNullOrEmpty(Event.Guid)))
+            warnings.Add("An FMOD event reference must be set for this emitter to play sound.");
+
+        return [.. warnings];
     }
 
     public override void _EnterTree()
@@ -327,15 +318,9 @@ public partial class FmodEventEmitter : Node, IFmodEventEmitter
         Playback.OnNotification(what);
     }
 
-    public void SetupInstance(string? eventPath = null)
-    {
-        Playback.SetupInstance(eventPath);
-    }
+    #endregion
 
-    public void DestroyInstance()
-    {
-        Playback.DestroyInstance();
-    }
+    #region Editor Helpers
 
     public new void NotifyPropertyListChanged()
     {
@@ -343,20 +328,5 @@ public partial class FmodEventEmitter : Node, IFmodEventEmitter
         if (Engine.IsEditorHint() && GetParent() is { } parent) parent.CallDeferred("notify_property_list_changed");
     }
 
-    public override Array<Dictionary> _GetPropertyList()
-    {
-        var properties = new Array<Dictionary>();
-        Playback.HandleGetPropertyList(properties);
-        return properties;
-    }
-
-    public override Variant _Get(StringName property)
-    {
-        return Playback.HandleGet(property, out var val) ? val : default;
-    }
-
-    public override bool _Set(StringName property, Variant value)
-    {
-        return Playback.HandleSet(property, value, NotifyPropertyListChanged);
-    }
+    #endregion
 }

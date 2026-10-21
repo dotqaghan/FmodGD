@@ -19,9 +19,12 @@ public interface IFmodEventEmitter
     string EventGuid { get; set; }
 
     void Play();
+    void PlayOneShot();
     void Stop(bool allowFadeOut = true);
     void Stop(Fmod.Studio.StopMode mode);
     void KeyOff();
+    void SetPaused(bool paused);
+    bool IsPaused();
     void SetParameter(string name, float value, bool ignoreSeekSpeed = false);
     float GetParameter(string name);
     void SetParameter(ulong id, float value, bool ignoreSeekSpeed = false);
@@ -29,16 +32,10 @@ public interface IFmodEventEmitter
     Fmod.Result GetEventDescription(out FmodEventDescription desc);
     bool TryGetEventDescription(out FmodEventDescription? desc);
 
-    bool OverrideAttenuation { get; set; }
-    float OverrideMinDistance { get; set; }
-    float OverrideMaxDistance { get; set; }
-    bool GetMinMaxDistance(out float min, out float max, out bool is3D);
-
     float Volume { get; set; }
     bool AutoRelease { get; set; }
-    bool PreloadEvent { get; set; }
+    bool PreloadSamples { get; set; }
     bool AllowFadeout { get; set; }
     bool IsPlaying();
     Fmod.Studio.PlaybackState GetPlaybackState();
 }
-

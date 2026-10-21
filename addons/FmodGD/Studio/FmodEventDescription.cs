@@ -505,6 +505,44 @@ public class FmodEventDescription : IEquatable<FmodEventDescription>
         }
     }
 
+    /// <summary>
+    ///     Retrieves all label names for a labeled parameter.
+    /// </summary>
+    public string[] GetParameterLabels(FmodParameterDescription paramDesc)
+    {
+        if (!paramDesc.IsLabeled) return [];
+        var count = (int)paramDesc.Maximum + 1;
+        var labels = new string[count];
+        for (var i = 0; i < count; i++)
+        {
+            try
+            {
+                labels[i] = GetParameterLabelById(paramDesc.Id, i);
+            }
+            catch
+            {
+                labels[i] = $"Label {i}";
+            }
+        }
+        return labels;
+    }
+
+    /// <summary>
+    ///     Retrieves all label names for a labeled parameter by name.
+    /// </summary>
+    public string[] GetParameterLabels(string name)
+    {
+        try
+        {
+            var desc = GetParameterDescriptionByName(name);
+            return GetParameterLabels(desc);
+        }
+        catch
+        {
+            return [];
+        }
+    }
+
     #endregion
 
     #region User Properties
