@@ -388,7 +388,7 @@ public class FmodEventPlayback
 
         switch (type)
         {
-            case Fmod.Studio.EventCallbackType.TimeLineMarker:
+            case Fmod.Studio.EventCallbackType.TimelineMarker:
                 if (parameters != IntPtr.Zero)
                 {
                     var props = *(Fmod.Studio.TimelineMarkerProperties*)parameters;
@@ -405,7 +405,7 @@ public class FmodEventPlayback
                 }
                 break;
 
-            case Fmod.Studio.EventCallbackType.TimeLineBeat:
+            case Fmod.Studio.EventCallbackType.TimelineBeat:
                 if (parameters != IntPtr.Zero)
                 {
                     var props = *(Fmod.Studio.TimelineBeatProperties*)parameters;
@@ -852,7 +852,7 @@ public class FmodEventPlayback
         {
             switch (callbackInfo.Type)
             {
-                case Fmod.Studio.EventCallbackType.TimeLineBeat:
+                case Fmod.Studio.EventCallbackType.TimelineBeat:
                     OnTimelineBeat?.Invoke(
                         callbackInfo.BeatBar,
                         callbackInfo.BeatBeat,
@@ -861,7 +861,7 @@ public class FmodEventPlayback
                         callbackInfo.BeatTimeSignatureUpper,
                         callbackInfo.BeatTimeSignatureLower);
                     break;
-                case Fmod.Studio.EventCallbackType.TimeLineMarker:
+                case Fmod.Studio.EventCallbackType.TimelineMarker:
                     OnTimelineMarker?.Invoke(
                         callbackInfo.MarkerName ?? string.Empty,
                         callbackInfo.MarkerPosition);

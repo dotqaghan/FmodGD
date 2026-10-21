@@ -737,7 +737,7 @@ public class FmodEventInstance : FmodResource
     private void SetTimelinePosition(int position)
     {
         ThrowIfDisposed();
-        var result = _handle.SetTimeLinePosition(position);
+        var result = _handle.SetTimelinePosition(position);
         FmodException.ThrowIfFailed(result);
     }
 
@@ -747,7 +747,7 @@ public class FmodEventInstance : FmodResource
         int position;
         unsafe
         {
-            var result = _handle.GetTimeLinePosition(&position);
+            var result = _handle.GetTimelinePosition(&position);
             FmodException.ThrowIfFailed(result);
         }
 
@@ -1475,11 +1475,11 @@ public class FmodEventInstance : FmodResource
             case Fmod.Studio.EventCallbackType.PluginDestroyed:
                 _pluginDestroyed?.Invoke(this, parameters);
                 break;
-            case Fmod.Studio.EventCallbackType.TimeLineMarker:
+            case Fmod.Studio.EventCallbackType.TimelineMarker:
                 HandleTimelineMarker(parameters);
                 _timelineMarker?.Invoke(this, parameters);
                 break;
-            case Fmod.Studio.EventCallbackType.TimeLineBeat:
+            case Fmod.Studio.EventCallbackType.TimelineBeat:
                 _timelineBeat?.Invoke(this, parameters);
                 break;
             case Fmod.Studio.EventCallbackType.SoundPlayed:
@@ -1497,7 +1497,7 @@ public class FmodEventInstance : FmodResource
             case Fmod.Studio.EventCallbackType.StartEventCommand:
                 _startEventCommand?.Invoke(this, parameters);
                 break;
-            case Fmod.Studio.EventCallbackType.NestedTimeLineBeat:
+            case Fmod.Studio.EventCallbackType.NestedTimelineBeat:
                 _nestedTimelineBeat?.Invoke(this, parameters);
                 break;
         }

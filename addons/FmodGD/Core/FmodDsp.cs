@@ -203,13 +203,16 @@ public class FmodDsp : FmodResource
     ///     This function is used for network DSP connections or preallocated memory scenarios.
     /// </remarks>
     /// <seealso cref="AddInput" />
+    public FmodDspConnection AddInputPreallocated(FmodDsp input) => AddInputPreAllocated(input);
+
+    /// <inheritdoc cref="AddInputPreallocated" />
     public FmodDspConnection AddInputPreAllocated(FmodDsp input)
     {
         ThrowIfDisposed();
         Fmod.DspConnection nativeConn = default;
         unsafe
         {
-            var result = _handle.AddInputPreAllocated(input, &nativeConn);
+            var result = _handle.AddInputPreallocated(input, &nativeConn);
             FmodException.ThrowIfFailed(result);
         }
 

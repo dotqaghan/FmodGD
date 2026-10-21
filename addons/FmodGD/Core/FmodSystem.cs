@@ -1866,17 +1866,24 @@ public class FmodSystem : FmodResource
     /// <summary>
     ///     Set the timeout for network streams.
     /// </summary>
-    /// <seealso cref="NetworkTimeOut" />
-    public int NetworkTimeOut
+    /// <seealso cref="NetworkTimeout" />
+    public int NetworkTimeout
     {
         get => GetNetworkTimeout();
         set => SetNetworkTimeout(value);
     }
 
+    /// <inheritdoc cref="NetworkTimeout" />
+    public int NetworkTimeOut
+    {
+        get => NetworkTimeout;
+        set => NetworkTimeout = value;
+    }
+
     private void SetNetworkTimeout(int timeout)
     {
         ThrowIfDisposed();
-        var result = _handle.SetNetworkTimeOut(timeout);
+        var result = _handle.SetNetworkTimeout(timeout);
         FmodException.ThrowIfFailed(result);
     }
 
@@ -1884,7 +1891,7 @@ public class FmodSystem : FmodResource
     {
         ThrowIfDisposed();
         int timeout;
-        var result = _handle.GetNetworkTimeOut(&timeout);
+        var result = _handle.GetNetworkTimeout(&timeout);
         FmodException.ThrowIfFailed(result);
         return timeout;
     }

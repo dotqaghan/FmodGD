@@ -776,7 +776,7 @@ public class FmodStudioSystem : FmodResource
         {
             fixed (sbyte* pPath = nativePath.Span)
             {
-                var result = _handle.LookUpId(pPath, &id);
+                var result = _handle.LookupId(pPath, &id);
                 FmodException.ThrowIfFailed(result);
             }
         }
@@ -798,6 +798,9 @@ public class FmodStudioSystem : FmodResource
     ///     <see cref="Fmod.Result.ErrEventNotFound" /> is returned.
     /// </remarks>
     /// <seealso cref="LookupId" />
+    public string LookupPath(Fmod.Guid id) => LookUpPath(id);
+
+    /// <inheritdoc cref="LookupPath" />
     public string LookUpPath(Fmod.Guid id)
     {
         ThrowIfDisposed();
@@ -811,7 +814,7 @@ public class FmodStudioSystem : FmodResource
                 Fmod.Result result;
                 fixed (sbyte* pBuf = buffer)
                 {
-                    result = _handle.LookUpPath(&id, pBuf, buffer.Length, &retrieved);
+                    result = _handle.LookupPath(&id, pBuf, buffer.Length, &retrieved);
                 }
 
                 if (result == Fmod.Result.ErrTruncated)
@@ -820,7 +823,7 @@ public class FmodStudioSystem : FmodResource
                     buffer = pool.Rent(retrieved);
                     fixed (sbyte* pBuf = buffer)
                     {
-                        result = _handle.LookUpPath(&id, pBuf, buffer.Length, &retrieved);
+                        result = _handle.LookupPath(&id, pBuf, buffer.Length, &retrieved);
                     }
                 }
 
