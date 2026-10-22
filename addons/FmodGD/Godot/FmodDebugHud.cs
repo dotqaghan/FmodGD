@@ -331,29 +331,37 @@ public partial class FmodDebugHud : CanvasLayer
         {
             _sb.Clear();
 
+            var perf = server.PerformanceData;
+
             // CPU
-            var (studioUsage, coreUsage) = server.FmodStudioSystem.CpuUsage;
             _sb.Append("CPU: dsp = ");
-            _sb.Append(coreUsage.Dsp.ToString("F1"));
+            _sb.Append(perf.Dsp.ToString("F1"));
             _sb.Append("%, studio = ");
-            _sb.Append(studioUsage.Update.ToString("F1"));
+            _sb.Append(perf.Studio.ToString("F1"));
+            _sb.Append("%, total = ");
+            _sb.Append(perf.TotalCpu.ToString("F1"));
             _sb.Append("%\n");
 
             // Memory
-            var (currentAlloc, maxAlloc) = FmodSystem.MemoryGetStats();
             _sb.Append("MEMORY: cur = ");
-            _sb.Append(currentAlloc >> 20);
-            _sb.Append("MB, max = ");
-            _sb.Append(maxAlloc >> 20);
+            _sb.Append(perf.CurrentlyAllocatedMb.ToString("F1"));
+            _sb.Append("MB, peak = ");
+            _sb.Append(perf.PeakAllocatedMb.ToString("F1"));
             _sb.Append("MB\n");
 
             // Channels
-            var (channels, realChannels) = server.CoreSystem.GetChannelsPlaying();
             _sb.Append("CHANNELS: real = ");
-            _sb.Append(realChannels);
+            _sb.Append(perf.RealChannelsPlaying);
             _sb.Append(", total = ");
-            _sb.Append(channels);
+            _sb.Append(perf.ChannelsPlaying);
             _sb.Append('\n');
+
+            if (perf.CommandQueueStalls > 0)
+            {
+                _sb.Append("WARNING: Studio Stalls = ");
+                _sb.Append(perf.CommandQueueStalls);
+                _sb.Append('\n');
+            }
 
             // Volume
             var db = -80.0f;
@@ -393,6 +401,7 @@ public partial class FmodDebugHud : CanvasLayer
             }
 
             LastDb = db;
+            perf.MasterRmsDb = db;
             _sb.Append("VOLUME: RMS = ");
             _sb.Append(db.ToString("F2"));
             _sb.Append("db");

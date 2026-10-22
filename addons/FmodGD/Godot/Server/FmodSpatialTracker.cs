@@ -89,6 +89,15 @@ internal sealed class FmodSpatialTracker
     private readonly List<AttachedInstance2D> _attachedInstances2D = new();
     private readonly Stack<AttachedInstance2D> _pool2D = new();
 
+    public int ActiveInstancesCount
+    {
+        get
+        {
+            lock (_lock)
+                return _attachedInstances3D.Count + _attachedInstances2D.Count;
+        }
+    }
+
     internal void Track3D(
         FmodEventInstance instance,
         Node3D target,

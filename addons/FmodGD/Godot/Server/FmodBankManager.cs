@@ -31,6 +31,15 @@ public sealed class FmodBankManager(Func<FmodStudioSystem?> studioProvider)
     public string BasePath => FmodServerConfig.BanksPath;
     public bool AreMasterBanksLoaded { get; private set; }
 
+    public int LoadedBanksCount
+    {
+        get
+        {
+            lock (_lock)
+                return _bankRegistry.Count;
+        }
+    }
+
     /// <summary>
     ///     Gets or sets the bank encryption key.
     /// </summary>

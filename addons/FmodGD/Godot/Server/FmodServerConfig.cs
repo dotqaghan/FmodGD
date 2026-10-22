@@ -191,6 +191,10 @@ public static class FmodServerConfig
             ? ProjectSettings.GetSetting("fmod/debug/overlay_toggle_action").AsString()
             : "";
 
+    public static bool EnablePerformanceMonitors =>
+        !ProjectSettings.HasSetting("fmod/debug/enable_performance_monitors") ||
+        ProjectSettings.GetSetting("fmod/debug/enable_performance_monitors").AsBool();
+
     public static bool SuspendOnPause =>
         !ProjectSettings.HasSetting("fmod/lifecycle/suspend_on_pause") ||
         ProjectSettings.GetSetting("fmod/lifecycle/suspend_on_pause").AsBool();

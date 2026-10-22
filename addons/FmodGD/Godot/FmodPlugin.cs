@@ -69,6 +69,7 @@ public partial class FmodPlugin : EditorPlugin
         newlyAdded |= RegisterSetting("fmod/debug/overlay_font_size", Variant.Type.Int, 14, PropertyHint.Range,
             "8,32,1");
         newlyAdded |= RegisterSetting("fmod/debug/overlay_toggle_action", Variant.Type.String, "");
+        newlyAdded |= RegisterSetting("fmod/debug/enable_performance_monitors", Variant.Type.Bool, true, isBasic: true);
 
         newlyAdded |= RegisterSetting("fmod/plugins/plugins_base_path", Variant.Type.String,
             "res://FMODStudioProject/Plugins", PropertyHint.Dir);

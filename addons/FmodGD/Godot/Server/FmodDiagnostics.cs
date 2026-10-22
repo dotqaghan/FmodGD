@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using System.Threading;
 using Addons.FmodGD.Core;
@@ -47,6 +48,10 @@ public sealed class FmodDiagnostics
     {
         _activeInstance ??= this;
     }
+
+    private readonly List<StringName> _registeredMonitors = [];
+
+    public FmodPerformanceData PerformanceData { get; } = new();
 
     public FmodDebugHud? DebugHud { get; private set; }
 
@@ -335,44 +340,94 @@ public sealed class FmodDiagnostics
         return Fmod.Result.Ok;
     }
 
-    public float GetTotalCpuUsage(FmodSystem? coreSystem)
+    /// <summary>
+    ///     Samples native FMOD telemetry once per engine frame and updates <see cref="PerformanceData" /> in-place.
+    /// </summary>
+    internal void UpdatePerformanceData(
+        double delta,
+        FmodSystem? coreSystem,
+        FmodStudioSystem? studioSystem,
+        int loadedBanksCount,
+        int activeInstancesCount)
     {
-        if (coreSystem == null || coreSystem.IsDisposed) return 0f;
+        if (coreSystem == null || coreSystem.IsDisposed ||
+            studioSystem == null || studioSystem.IsDisposed)
+            return;
+
         try
         {
-            var usage = coreSystem.GetCpuUsage();
-            return usage.Dsp + usage.Stream + usage.Geometry + usage.Update;
+            var (studioCpu, coreCpu) = studioSystem.CpuUsage;
+            var (currentAlloc, maxAlloc) = FmodSystem.MemoryGetStats();
+            var (sampleBytes, streamBytes, otherBytes) = coreSystem.GetFileUsage();
+            var (channels, realChannels) = coreSystem.GetChannelsPlaying();
+            var bufferUsage = studioSystem.BufferUsage;
+
+            PerformanceData.UpdateSnapshot(
+                delta,
+                in studioCpu,
+                in coreCpu,
+                currentAlloc,
+                maxAlloc,
+                sampleBytes,
+                streamBytes,
+                otherBytes,
+                channels,
+                realChannels,
+                in bufferUsage,
+                loadedBanksCount,
+                activeInstancesCount
+            );
         }
-        catch
+        catch (Exception ex)
         {
-            return 0f;
+            EnqueueLog(FmodLogLevel.Warning, $"Failed to sample FMOD telemetry: {ex.Message}");
         }
     }
 
-    public float GetAudioThreadCpuUsage(FmodSystem? coreSystem)
+    internal void RegisterMonitors()
     {
-        if (coreSystem == null || coreSystem.IsDisposed) return 0f;
-        try
-        {
-            var usage = coreSystem.GetCpuUsage();
-            return usage.Dsp;
-        }
-        catch
-        {
-            return 0f;
-        }
-    }
-
-    internal void RegisterMonitors(Func<float> getTotalCpu, Func<float> getAudioThreadCpu)
-    {
-        if (Engine.IsEditorHint()) return;
+        if (Engine.IsEditorHint() || !FmodServerConfig.EnablePerformanceMonitors) return;
 
         try
         {
-            if (!Performance.HasCustomMonitor("FMOD/CPU/Total"))
-                Performance.AddCustomMonitor("FMOD/CPU/Total", Callable.From(getTotalCpu));
-            if (!Performance.HasCustomMonitor("FMOD/CPU/AudioThread"))
-                Performance.AddCustomMonitor("FMOD/CPU/AudioThread", Callable.From(getAudioThreadCpu));
+            void AddMonitor(StringName id, Callable getter)
+            {
+                if (Performance.HasCustomMonitor(id)) return;
+                Performance.AddCustomMonitor(id, getter);
+                _registeredMonitors.Add(id);
+            }
+
+            // CPU (%)
+            AddMonitor("FMOD/CPU/Total (%)", Callable.From(() => PerformanceData.TotalCpu));
+            AddMonitor("FMOD/CPU/DSP (%)", Callable.From(() => PerformanceData.Dsp));
+            AddMonitor("FMOD/CPU/Geometry (%)", Callable.From(() => PerformanceData.Geometry));
+            AddMonitor("FMOD/CPU/Stream (%)", Callable.From(() => PerformanceData.Stream));
+            AddMonitor("FMOD/CPU/Core Update (%)", Callable.From(() => PerformanceData.Update));
+            AddMonitor("FMOD/CPU/Studio (%)", Callable.From(() => PerformanceData.Studio));
+            AddMonitor("FMOD/CPU/Convolution 1 (%)", Callable.From(() => PerformanceData.Convolution1));
+            AddMonitor("FMOD/CPU/Convolution 2 (%)", Callable.From(() => PerformanceData.Convolution2));
+
+            // Memory (MB)
+            AddMonitor("FMOD/Memory/Currently Allocated (MB)", Callable.From(() => PerformanceData.CurrentlyAllocatedMb));
+            AddMonitor("FMOD/Memory/Peak Allocated (MB)", Callable.From(() => PerformanceData.PeakAllocatedMb));
+
+            // Channels
+            AddMonitor("FMOD/Channels/Real Playing", Callable.From(() => PerformanceData.RealChannelsPlaying));
+            AddMonitor("FMOD/Channels/Total Playing", Callable.From(() => PerformanceData.ChannelsPlaying));
+
+            // File I/O
+            AddMonitor("FMOD/File/Sample Read Rate (KB/s)", Callable.From(() => PerformanceData.SampleReadRateKb));
+            AddMonitor("FMOD/File/Stream Read Rate (KB/s)", Callable.From(() => PerformanceData.StreamReadRateKb));
+            AddMonitor("FMOD/File/Sample Bytes Read (MB)", Callable.From(() => PerformanceData.SampleBytesReadMb));
+            AddMonitor("FMOD/File/Stream Bytes Read (MB)", Callable.From(() => PerformanceData.StreamBytesReadMb));
+            AddMonitor("FMOD/File/Other Bytes Read (MB)", Callable.From(() => PerformanceData.OtherBytesReadMb));
+
+            // Studio
+            AddMonitor("FMOD/Studio/Command Queue (KB)", Callable.From(() => PerformanceData.CommandQueueUsageKb));
+            AddMonitor("FMOD/Studio/Command Queue Peak (KB)", Callable.From(() => PerformanceData.CommandQueuePeakKb));
+            AddMonitor("FMOD/Studio/Command Queue Stalls", Callable.From(() => PerformanceData.CommandQueueStalls));
+            AddMonitor("FMOD/Studio/Active Instances", Callable.From(() => PerformanceData.ActiveInstances));
+            AddMonitor("FMOD/Studio/Loaded Banks", Callable.From(() => PerformanceData.LoadedBanks));
         }
         catch (Exception ex)
         {
@@ -386,13 +441,17 @@ public sealed class FmodDiagnostics
 
         try
         {
-            if (Performance.HasCustomMonitor("FMOD/CPU/Total"))
-                Performance.RemoveCustomMonitor("FMOD/CPU/Total");
-            if (Performance.HasCustomMonitor("FMOD/CPU/AudioThread"))
-                Performance.RemoveCustomMonitor("FMOD/CPU/AudioThread");
+            foreach (var id in _registeredMonitors)
+            {
+                if (Performance.HasCustomMonitor(id))
+                    Performance.RemoveCustomMonitor(id);
+            }
+
+            _registeredMonitors.Clear();
         }
         catch (Exception)
         {
+            // Ignored during cleanup
         }
     }
 

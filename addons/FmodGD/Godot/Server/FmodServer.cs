@@ -130,6 +130,9 @@ public partial class FmodServer : Node
     public string BanksPath => Banks.BasePath;
     public FmodDebugHud? DebugHud => Diagnostics.DebugHud;
 
+    public FmodPerformanceData PerformanceData => Diagnostics.PerformanceData;
+    public FmodPerformanceData GetPerformanceData() => Diagnostics.PerformanceData;
+
     public bool IsDebugOverlayEnabled
     {
         get => Diagnostics.IsDebugOverlayEnabled;
@@ -490,10 +493,7 @@ public partial class FmodServer : Node
         _initState = InitState.Success;
         FmodDiagnostics.Log("Initialized successfully.");
 
-        Diagnostics.RegisterMonitors(
-            () => Diagnostics.GetTotalCpuUsage(CoreSystem),
-            () => Diagnostics.GetAudioThreadCpuUsage(CoreSystem)
-        );
+        Diagnostics.RegisterMonitors();
 
         if (Engine.IsEditorHint())
         {
@@ -611,6 +611,9 @@ public partial class FmodServer : Node
 
         // 5. Process deferred dialogue timeline markers on main thread
         _dialogue.Update(delta);
+
+        // 6. Sample performance telemetry
+        Diagnostics.UpdatePerformanceData(delta, CoreSystem, FmodStudioSystem, Banks.LoadedBanksCount, SpatialTracker.ActiveInstancesCount);
 
         Diagnostics.ProcessPendingLogs();
     }
