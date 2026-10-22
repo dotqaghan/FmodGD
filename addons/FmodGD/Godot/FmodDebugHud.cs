@@ -363,6 +363,14 @@ public partial class FmodDebugHud : CanvasLayer
                 _sb.Append('\n');
             }
 
+            if (server.ActiveLiveUpdatePort > 0)
+            {
+                _sb.Append("LIVE UPDATE: ");
+                _sb.Append(server.IsLiveUpdateConnected
+                    ? $"Connected (Port {server.ActiveLiveUpdatePort})\n"
+                    : $"Listening (Port {server.ActiveLiveUpdatePort})\n");
+            }
+
             // Volume
             var db = -80.0f;
             try

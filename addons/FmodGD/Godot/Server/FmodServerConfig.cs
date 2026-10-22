@@ -115,6 +115,15 @@ public static class FmodServerConfig
         !ProjectSettings.HasSetting("fmod/config/is_live_update_enabled") ||
         ProjectSettings.GetSetting("fmod/config/is_live_update_enabled").AsBool();
 
+    public static int LiveUpdatePort =>
+        ProjectSettings.HasSetting("fmod/config/live_update_port")
+            ? ProjectSettings.GetSetting("fmod/config/live_update_port").AsInt32()
+            : 9264;
+
+    public static bool AllowLiveUpdateInRelease =>
+        ProjectSettings.HasSetting("fmod/config/allow_live_update_in_release") &&
+        ProjectSettings.GetSetting("fmod/config/allow_live_update_in_release").AsBool();
+
     public static bool IsMemoryTrackingEnabled =>
         ProjectSettings.HasSetting("fmod/config/is_memory_tracking_enabled") &&
         ProjectSettings.GetSetting("fmod/config/is_memory_tracking_enabled").AsBool();

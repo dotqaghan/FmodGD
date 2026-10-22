@@ -23,6 +23,12 @@ public partial class FmodServer : Node
     [Signal]
     public delegate void BankLoadedEventHandler(string bankPath);
 
+    [Signal]
+    public delegate void LiveUpdateConnectedEventHandler();
+
+    [Signal]
+    public delegate void LiveUpdateDisconnectedEventHandler();
+
     public enum OverlayMode
     {
         Disabled = 0,
@@ -137,6 +143,11 @@ public partial class FmodServer : Node
         set => Diagnostics.IsDebugOverlayEnabled = value;
     }
 
+    public int ActiveLiveUpdatePort { get; private set; }
+    public bool IsLiveUpdateConnected { get; private set; }
+
+    public static event Action? OnLiveUpdateConnected;
+    public static event Action? OnLiveUpdateDisconnected;
     public static event Action? BanksReloaded;
 
     private static void EmitBanksReloaded()
@@ -326,6 +337,33 @@ public partial class FmodServer : Node
 
             // Register native error and memory callbacks safely
             Diagnostics.InitializeErrorHandling(CoreSystem);
+
+            // Wire LiveUpdate connection callbacks
+            FmodStudioSystem.LiveUpdateConnected += _ =>
+            {
+                Callable.From(() =>
+                {
+                    if (_instance == null) return;
+                    IsLiveUpdateConnected = true;
+                    FmodDiagnostics.Log("FMOD Studio Live Update connected.");
+                    _cache.Clear();
+                    _buses.Clear();
+                    EmitSignal(SignalName.LiveUpdateConnected);
+                    OnLiveUpdateConnected?.Invoke();
+                }).CallDeferred();
+            };
+
+            FmodStudioSystem.LiveUpdateDisconnected += _ =>
+            {
+                Callable.From(() =>
+                {
+                    if (_instance == null) return;
+                    IsLiveUpdateConnected = false;
+                    FmodDiagnostics.Log("FMOD Studio Live Update disconnected.");
+                    EmitSignal(SignalName.LiveUpdateDisconnected);
+                    OnLiveUpdateDisconnected?.Invoke();
+                }).CallDeferred();
+            };
         }
         catch (Exception ex)
         {
@@ -378,8 +416,36 @@ public partial class FmodServer : Node
         var studioInitFlags = Fmod.Studio.InitFlags.Normal;
         const Fmod.InitFlags coreInitFlags = Fmod.InitFlags.Normal | Fmod.InitFlags._3DRightHanded;
 
-        if (FmodServerConfig.IsLiveUpdateEnabled)
+        var enableLiveUpdate = !Engine.IsEditorHint() &&
+                               FmodServerConfig.IsLiveUpdateEnabled &&
+                               (OS.IsDebugBuild() || FmodServerConfig.AllowLiveUpdateInRelease);
+
+        if (enableLiveUpdate)
+        {
+            var port = FmodServerConfig.LiveUpdatePort;
+            if (port != 9264 && port is > 0 and <= 65535)
+            {
+                try
+                {
+                    var adv = CoreSystem.AdvancedSettings;
+                    adv.ProfilePort = (ushort)port;
+                    CoreSystem.AdvancedSettings = adv;
+                    FmodDiagnostics.Log($"Configured custom FMOD Live Update port: {port}.");
+                }
+                catch (Exception ex)
+                {
+                    FmodDiagnostics.LogWarning($"Failed to configure ProfilePort {port}: {ex.Message}");
+                }
+            }
+
             studioInitFlags |= Fmod.Studio.InitFlags.LiveUpdate;
+            ActiveLiveUpdatePort = port;
+        }
+        else
+        {
+            ActiveLiveUpdatePort = 0;
+        }
+
         if (FmodServerConfig.IsMemoryTrackingEnabled)
             studioInitFlags |= Fmod.Studio.InitFlags.MemoryTracking;
 
@@ -437,6 +503,7 @@ public partial class FmodServer : Node
                 FmodDiagnostics.LogWarning(
                     $"StudioSystem.Initialize failed with LiveUpdate enabled ({ex.Message}). Retrying with LiveUpdate disabled...");
                 studioInitFlags &= ~Fmod.Studio.InitFlags.LiveUpdate;
+                ActiveLiveUpdatePort = 0;
                 try
                 {
                     FmodStudioSystem.Initialize(
@@ -492,6 +559,10 @@ public partial class FmodServer : Node
 
         _initState = InitState.Success;
         FmodDiagnostics.Log("Initialized successfully.");
+        if ((studioInitFlags & Fmod.Studio.InitFlags.LiveUpdate) != 0)
+        {
+            FmodDiagnostics.Log($"FMOD Live Update listening on port {ActiveLiveUpdatePort}.");
+        }
 
         Diagnostics.RegisterMonitors();
 
@@ -562,6 +633,8 @@ public partial class FmodServer : Node
 
         _initState = InitState.NotInitialized;
         IsNoSoundMode = false;
+        ActiveLiveUpdatePort = 0;
+        IsLiveUpdateConnected = false;
 
         Diagnostics.FreeMemoryPool();
 

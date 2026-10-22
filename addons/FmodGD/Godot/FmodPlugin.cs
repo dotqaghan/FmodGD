@@ -32,6 +32,8 @@ public partial class FmodPlugin : EditorPlugin
         newlyAdded |= RegisterSetting("fmod/config/banks_path", Variant.Type.String,
             "res://FMODStudioProject/Build/Desktop", PropertyHint.Dir, isBasic: true);
         newlyAdded |= RegisterSetting("fmod/config/is_live_update_enabled", Variant.Type.Bool, true, isBasic: true);
+        newlyAdded |= RegisterSetting("fmod/config/live_update_port", Variant.Type.Int, 9264, PropertyHint.Range, "1024,65535,1");
+        newlyAdded |= RegisterSetting("fmod/config/allow_live_update_in_release", Variant.Type.Bool, false);
         newlyAdded |= RegisterSetting("fmod/config/is_memory_tracking_enabled", Variant.Type.Bool, false);
         newlyAdded |= RegisterSetting("fmod/config/memory_pool_size_mb", Variant.Type.Int, 0);
         newlyAdded |= RegisterSetting("fmod/config/dsp_buffer_size", Variant.Type.Int, 1024, PropertyHint.Enum,
