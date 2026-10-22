@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using Addons.FmodGD.Core;
 using Godot;
 using Addons.FmodGD.Interop;
 using Addons.FmodGD.Studio;

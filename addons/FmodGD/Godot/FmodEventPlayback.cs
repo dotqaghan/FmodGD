@@ -3,6 +3,7 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using Addons.FmodGD.Core;
 using Addons.FmodGD.Interop;
 using Addons.FmodGD.Studio;
 using Godot;

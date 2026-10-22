@@ -3,7 +3,8 @@ using System.Buffers;
 using System.Text;
 using Addons.FmodGD.Interop;
 
-namespace Addons.FmodGD.Studio;
+// ReSharper disable once CheckNamespace
+namespace Addons.FmodGD.Core;
 
 /// <summary>
 ///     Container for sample data that can be played on a <see cref="FmodChannel" />.

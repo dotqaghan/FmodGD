@@ -12,6 +12,61 @@ namespace Addons.FmodGD.Editor;
 
 public partial class FmodExportPlugin : EditorExportPlugin
 {
+    private const string IosInterruptionBridgeCode = """
+
+                                                     #import <Foundation/Foundation.h>
+                                                     #import <AVFoundation/AVFoundation.h>
+
+                                                     typedef void (*FmodGDSuspendCallback)(bool suspend);
+                                                     static FmodGDSuspendCallback s_fmodgd_suspend_callback = NULL;
+
+                                                     extern "C" __attribute__((visibility("default"))) void fmodgd_register_ios_suspend_callback(FmodGDSuspendCallback callback) {
+                                                         if (s_fmodgd_suspend_callback != NULL || callback == NULL) {
+                                                             return;
+                                                         }
+                                                         s_fmodgd_suspend_callback = callback;
+
+                                                         [[NSNotificationCenter defaultCenter] addObserverForName:AVAudioSessionInterruptionNotification
+                                                                                                           object:nil
+                                                                                                            queue:nil
+                                                                                                       usingBlock:^(NSNotification *notification) {
+                                                             NSNumber *interruptionType = (NSNumber *)[notification.userInfo valueForKey:AVAudioSessionInterruptionTypeKey];
+                                                             if (!interruptionType) return;
+
+                                                             if ([interruptionType unsignedIntegerValue] == AVAudioSessionInterruptionTypeBegan) {
+                                                                 NSLog(@"[FmodGD] iOS Audio Session Interruption Began");
+                                                                 if (s_fmodgd_suspend_callback) s_fmodgd_suspend_callback(true);
+                                                             } else if ([interruptionType unsignedIntegerValue] == AVAudioSessionInterruptionTypeEnded) {
+                                                                 NSLog(@"[FmodGD] iOS Audio Session Interruption Ended");
+                                                                 NSError *error = nil;
+                                                                 [[AVAudioSession sharedInstance] setActive:YES error:&error];
+                                                                 if (s_fmodgd_suspend_callback) s_fmodgd_suspend_callback(false);
+                                                             }
+                                                         }];
+
+                                                         [[NSNotificationCenter defaultCenter] addObserverForName:UIApplicationDidBecomeActiveNotification
+                                                                                                           object:nil
+                                                                                                            queue:nil
+                                                                                                       usingBlock:^(NSNotification *notification) {
+                                                             NSError *error = nil;
+                                                             [[AVAudioSession sharedInstance] setActive:YES error:&error];
+                                                             if (s_fmodgd_suspend_callback) s_fmodgd_suspend_callback(false);
+                                                         }];
+
+                                                         [[NSNotificationCenter defaultCenter] addObserverForName:AVAudioSessionMediaServicesWereResetNotification
+                                                                                                           object:nil
+                                                                                                            queue:nil
+                                                                                                       usingBlock:^(NSNotification *notification) {
+                                                             NSLog(@"[FmodGD] iOS Audio Session Media Services Reset");
+                                                             if (s_fmodgd_suspend_callback) {
+                                                                 s_fmodgd_suspend_callback(true);
+                                                                 s_fmodgd_suspend_callback(false);
+                                                             }
+                                                         }];
+                                                     }
+
+                                                     """;
+
     public override void _ExportBegin(string[] features, bool isDebug, string path, uint flags)
     {
         var basePath = ProjectSettings.GlobalizePath("res://addons/FmodGD/Bin");
@@ -37,7 +92,19 @@ public partial class FmodExportPlugin : EditorExportPlugin
 
         var featureSet = new HashSet<string>(features, StringComparer.OrdinalIgnoreCase);
 
-        // Recursively search for library files (.so, .dll, .dylib, .jar)
+        // Handle iOS Export pipeline
+        if (featureSet.Contains("ios"))
+            ExportIos(basePath, featureSet, useLVariantTarget, isDebug, path);
+        else
+            ExportSharedObjects(basePath, featureSet, useLVariantTarget);
+
+        // Export FMOD Banks (either pack directly into .pck or copy as loose files)
+        ExportBanks(path, featureSet.Contains("ios"));
+    }
+
+    private void ExportSharedObjects(string basePath, HashSet<string> featureSet, bool useLVariantTarget)
+    {
+        // Recursively search for library files (.so, .dll, .dylib)
         var files = Directory.GetFiles(basePath, "*.*", SearchOption.AllDirectories);
         foreach (var file in files)
         {
@@ -50,7 +117,7 @@ public partial class FmodExportPlugin : EditorExportPlugin
             var segments = lowerRel.Split('/');
 
             // Skip .jar and .aar from AddSharedObject; handled via _GetAndroidLibraries
-            if (ext is ".jar" or ".aar")
+            if (ext is ".jar" or ".aar" or ".a")
                 continue;
 
             if (ext is not (".so" or ".dll" or ".dylib"))
@@ -70,8 +137,6 @@ public partial class FmodExportPlugin : EditorExportPlugin
                 osTag = "windows";
             else if (segments.Contains("osx") || segments.Contains("macos") || segments.Contains("mac"))
                 osTag = "macos";
-            else if (segments.Contains("ios") || segments.Contains("iphone"))
-                osTag = "ios";
 
             if (osTag == null)
                 continue;
@@ -99,7 +164,6 @@ public partial class FmodExportPlugin : EditorExportPlugin
                 "windows" => featureSet.Contains("windows"),
                 "macos" => featureSet.Contains("macos") || featureSet.Contains("osx"),
                 "android" => featureSet.Contains("android"),
-                "ios" => featureSet.Contains("ios"),
                 _ => featureSet.Contains(osTag)
             };
 
@@ -112,7 +176,6 @@ public partial class FmodExportPlugin : EditorExportPlugin
                 _ => featureSet.Contains(archTag)
             };
 
-            // Only register if OS and architecture match the current active export features
             if (!osMatches || !archMatches) continue;
 
             var resPath = ProjectSettings.LocalizePath(file);
@@ -120,12 +183,137 @@ public partial class FmodExportPlugin : EditorExportPlugin
             AddSharedObject(resPath, tags, "");
             FmodDiagnostics.Log($"Export: Registered shared object: {resPath} with tags [{string.Join(", ", tags)}]");
         }
+    }
 
-        // Export FMOD Banks (either pack directly into .pck or copy as loose files)
+    private void ExportIos(string basePath, HashSet<string> featureSet, bool useLVariantTarget, bool isDebug, string path)
+    {
+        var isSimulator = featureSet.Contains("simulator") ||
+                          (featureSet.Contains("x86_64") && !featureSet.Contains("arm64"));
+
+        var suffix = isSimulator ? "_iphonesimulator.a" : "_iphoneos.a";
+        var otherSuffix = isSimulator ? "_iphoneos.a" : "_iphonesimulator.a";
+        var coreCandidates = new[]
+        {
+            (useLVariantTarget ? "libfmodL" : "libfmod") + suffix,
+            (useLVariantTarget ? "libfmod" : "libfmodL") + suffix,
+            (useLVariantTarget ? "libfmodL" : "libfmod") + otherSuffix,
+            (useLVariantTarget ? "libfmod" : "libfmodL") + otherSuffix
+        };
+
+        var studioCandidates = new[]
+        {
+            (useLVariantTarget ? "libfmodstudioL" : "libfmodstudio") + suffix,
+            (useLVariantTarget ? "libfmodstudio" : "libfmodstudioL") + suffix,
+            (useLVariantTarget ? "libfmodstudioL" : "libfmodstudio") + otherSuffix,
+            (useLVariantTarget ? "libfmodstudio" : "libfmodstudioL") + otherSuffix
+        };
+
+        // 1. Locate and link FMOD Core and Studio static libraries (.a)
+        var coreLibPath = FindIosLibrary(basePath, coreCandidates);
+        if (!string.IsNullOrEmpty(coreLibPath))
+        {
+            var resPath = ProjectSettings.LocalizePath(coreLibPath);
+            AddStaticLibrary(resPath);
+            FmodDiagnostics.Log($"Export: Registered iOS static library: {resPath}");
+        }
+        else
+        {
+            FmodDiagnostics.LogWarning(
+                $"Export: FMOD iOS Core library not found (searched: {string.Join(", ", coreCandidates)}). Please ensure official FMOD iOS SDK binaries are in 'res://addons/FmodGD/Bin/iOS/'.");
+        }
+
+        var studioLibPath = FindIosLibrary(basePath, studioCandidates);
+        if (!string.IsNullOrEmpty(studioLibPath))
+        {
+            var resPath = ProjectSettings.LocalizePath(studioLibPath);
+            AddStaticLibrary(resPath);
+            FmodDiagnostics.Log($"Export: Registered iOS static library: {resPath}");
+        }
+        else
+        {
+            FmodDiagnostics.LogWarning(
+                $"Export: FMOD iOS Studio library not found (searched: {string.Join(", ", studioCandidates)}). Please ensure official FMOD iOS SDK binaries are in 'res://addons/FmodGD/Bin/iOS/'.");
+        }
+
+        // 2. Link required Apple system frameworks
+        AddFramework("AudioToolbox");
+        AddFramework("AVFoundation");
+        AddFramework("CoreAudio");
+        FmodDiagnostics.Log("Export: Registered iOS system frameworks (AudioToolbox, AVFoundation, CoreAudio).");
+
+        // 3. Force-load linker flag to prevent dead-code stripping of unmanaged FMOD C functions
+        AddLinkerFlags("-Wl,-all_load");
+        FmodDiagnostics.Log("Export: Added linker flags '-Wl,-all_load' for iOS static archive retention.");
+
+        // 4. Injected Objective-C++ interruption bridge
+        AddCppCode(IosInterruptionBridgeCode);
+        FmodDiagnostics.Log("Export: Injected native Objective-C++ AVAudioSession interruption listener.");
+
+        // 5. Optional background audio mode in Info.plist
+        var backgroundAudio = false;
+        try
+        {
+            var opt = GetOption("fmod/ios/background_audio");
+            backgroundAudio = opt.AsBool();
+        }
+        catch (Exception)
+        {
+        }
+
+        if (backgroundAudio)
+        {
+            const string bgAudioPlist = @"<key>UIBackgroundModes</key>
+<array>
+    <string>audio</string>
+</array>";
+            AddPlistContent(bgAudioPlist);
+            FmodDiagnostics.Log("Export: Injected UIBackgroundModes: audio into iOS Info.plist.");
+        }
+    }
+
+    private static string? FindIosLibrary(string basePath, string[] candidateNames)
+    {
+        var iosFolders = new[] { "iOS", "ios" };
+
+        foreach (var osFolder in iosFolders)
+        {
+            var folderPath = Path.Combine(basePath, osFolder);
+            if (!Directory.Exists(folderPath)) continue;
+
+            var files = Directory.GetFiles(folderPath, "*.a", SearchOption.AllDirectories);
+            foreach (var name in candidateNames)
+            {
+                var match = files.FirstOrDefault(f => Path.GetFileName(f).Equals(name, StringComparison.OrdinalIgnoreCase));
+                if (match != null) return match;
+            }
+        }
+
+        return null;
+    }
+
+    private void ExportBanks(string path, bool isIos)
+    {
         var sourceBanksDir = ProjectSettings.GlobalizePath(FmodServerConfig.BanksPath);
         if (!Directory.Exists(sourceBanksDir))
-            // Fallback to default if custom setting path doesn't exist
-            sourceBanksDir = ProjectSettings.GlobalizePath("res://FMODStudioProject/Build/Desktop");
+        {
+            // Check mobile/desktop fallbacks
+            var fallbacks = new[]
+            {
+                "res://FMODStudioProject/Build/Mobile",
+                "res://FMODStudioProject/Build/iOS",
+                "res://FMODStudioProject/Build/Desktop"
+            };
+
+            foreach (var fb in fallbacks)
+            {
+                var candidate = ProjectSettings.GlobalizePath(fb);
+                if (Directory.Exists(candidate))
+                {
+                    sourceBanksDir = candidate;
+                    break;
+                }
+            }
+        }
 
         if (Directory.Exists(sourceBanksDir))
         {
@@ -167,6 +355,12 @@ public partial class FmodExportPlugin : EditorExportPlugin
 
                     File.Copy(bankFile, destFile, true);
                     FmodDiagnostics.Log($"Export: Copied bank file to export directory: {destFile}");
+
+                    if (isIos)
+                    {
+                        AddBundleFile(destFile);
+                        FmodDiagnostics.Log($"Export: Added iOS bundle resource: {destFile}");
+                    }
                 }
             }
         }
@@ -174,6 +368,36 @@ public partial class FmodExportPlugin : EditorExportPlugin
         {
             FmodDiagnostics.LogWarning($"Banks source directory does not exist: '{sourceBanksDir}'.");
         }
+    }
+
+    private void AddStaticLibrary(string path)
+    {
+        AddAppleEmbeddedPlatformProjectStaticLib(path);
+    }
+
+    private void AddFramework(string path)
+    {
+        AddAppleEmbeddedPlatformFramework(path);
+    }
+
+    private void AddLinkerFlags(string flags)
+    {
+        AddAppleEmbeddedPlatformLinkerFlags(flags);
+    }
+
+    private void AddCppCode(string code)
+    {
+        AddAppleEmbeddedPlatformCppCode(code);
+    }
+
+    private void AddBundleFile(string path)
+    {
+        AddAppleEmbeddedPlatformBundleFile(path);
+    }
+
+    private void AddPlistContent(string plist)
+    {
+        AddAppleEmbeddedPlatformPlistContent(plist);
     }
 
     public override string[] _GetAndroidLibraries(EditorExportPlatform platform, bool debug)
@@ -188,10 +412,9 @@ public partial class FmodExportPlugin : EditorExportPlugin
         var jarPath = "res://addons/FmodGD/Bin/Android/api/core/lib/fmod.jar";
         if (!FileAccess.FileExists(jarPath)) jarPath = "res://addons/FmodGD/Bin/Android/core/lib/fmod.jar";
         if (!FileAccess.FileExists(jarPath)) return [];
-        
+
         FmodDiagnostics.Log($"Export: Registered Android JAR fallback: {jarPath}");
         return [jarPath];
-
     }
 
     public override Array<Dictionary> _GetExportOptions(EditorExportPlatform platform)
@@ -210,6 +433,17 @@ public partial class FmodExportPlugin : EditorExportPlugin
                     }
                 },
                 { "default_value", 0 }
+            },
+            new Dictionary
+            {
+                {
+                    "option", new Dictionary
+                    {
+                        { "name", "fmod/ios/background_audio" },
+                        { "type", (int)Variant.Type.Bool }
+                    }
+                },
+                { "default_value", false }
             }
         ];
     }

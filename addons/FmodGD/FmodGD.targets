@@ -1,0 +1,9 @@
+<Project>
+  <ItemGroup Condition=" '$(GodotTargetPlatform)' == 'ios' ">
+    <DirectPInvoke Include="__Internal" />
+    <DirectPInvoke Include="fmod" />
+    <DirectPInvoke Include="fmodstudio" />
+    <DirectPInvoke Include="fmodL" />
+    <DirectPInvoke Include="fmodstudioL" />
+  </ItemGroup>
+</Project>

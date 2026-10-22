@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using Addons.FmodGD.Core;
 using Addons.FmodGD.Studio;
 using Godot;
 

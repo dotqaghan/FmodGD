@@ -104,7 +104,11 @@ using unsafe OutputLogFunc = delegate* unmanaged[Cdecl]<Fmod.DebugFlags, sbyte*,
 
 public static unsafe partial class Fmod
 {
+#if GODOT_IOS || IOS
+    public const string DllName = "__Internal";
+#else
     public const string DllName = "fmod";
+#endif
 
 
     // 0xaaaabbcc -> aaaa = product version, bb = major version, cc = minor version.

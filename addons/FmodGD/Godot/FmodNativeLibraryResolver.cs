@@ -164,10 +164,15 @@ public static class FmodNativeLibraryResolver
         // iOS / tvOS (Static linking or embedded frameworks)
         if (OperatingSystem.IsIOS() || OperatingSystem.IsTvOS())
         {
-            if (NativeLibrary.TryLoad(targetLibName, assembly, searchPath, out var iosHandle))
+            if (NativeLibrary.TryLoad("__Internal", assembly, searchPath, out var iosHandle) ||
+                NativeLibrary.TryLoad(targetLibName, assembly, searchPath, out iosHandle))
+            {
+                FmodDiagnostics.Log($"[{nameof(FmodNativeLibraryResolver)}] Loaded iOS native library handle via static process binding.");
                 return iosHandle;
-            if (NativeLibrary.TryLoad("__Internal", assembly, searchPath, out iosHandle))
-                return iosHandle;
+            }
+
+            FmodDiagnostics.LogError(
+                $"[{nameof(FmodNativeLibraryResolver)}] Failed to resolve native library handle on iOS for {targetLibName}.");
             return IntPtr.Zero;
         }
 

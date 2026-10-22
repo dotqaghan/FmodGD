@@ -1,7 +1,8 @@
 using System;
 using Addons.FmodGD.Interop;
 
-namespace Addons.FmodGD.Studio;
+// ReSharper disable once CheckNamespace
+namespace Addons.FmodGD.Core;
 
 /// <summary>
 ///     Exception thrown when an FMOD operation fails.

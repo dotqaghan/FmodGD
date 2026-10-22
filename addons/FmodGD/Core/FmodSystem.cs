@@ -3,9 +3,9 @@ using System.Buffers;
 using System.Runtime.InteropServices;
 using System.Text;
 using Addons.FmodGD.Interop;
-using Addons.FmodGD.Studio;
 
-namespace Addons.FmodGD.Studio;
+// ReSharper disable once CheckNamespace
+namespace Addons.FmodGD.Core;
 
 /// <summary>
 ///     Management object from which all resources are created and played.
@@ -792,7 +792,7 @@ public class FmodSystem : FmodResource
     ///         case.
     ///     </para>
     ///     <para>
-    ///         Users of the Studio API should use <see cref="FmodStudioSystem.NumListeners"/> instead of this function.
+    ///         Users of the Studio API should use <see cref="Studio.FmodStudioSystem.NumListeners"/> instead of this function.
     ///     </para>
     /// </remarks>
     /// <seealso cref="NumListeners3D" />

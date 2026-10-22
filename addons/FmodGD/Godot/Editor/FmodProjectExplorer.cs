@@ -1,6 +1,7 @@
 #if TOOLS
 using System;
 using System.Collections.Generic;
+using Addons.FmodGD.Core;
 using Addons.FmodGD.Interop;
 using Addons.FmodGD.Studio;
 using Godot;

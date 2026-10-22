@@ -1,7 +1,10 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using System.Runtime.Loader;
+using Addons.FmodGD.Core;
 using Addons.FmodGD.Interop;
 using Addons.FmodGD.Studio;
 using Godot;
@@ -252,6 +255,42 @@ public partial class FmodServer : Node
         }
     }
 
+    private static class IosInterruptionBridge
+    {
+        [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+        public static void OnIosInterruption(bool suspend)
+        {
+            if (suspend)
+                _instance?.SuspendMixer();
+            else
+                _instance?.ResumeMixer();
+        }
+    }
+
+    private static void RegisterIosInterruptionHandler()
+    {
+        try
+        {
+            if (!OperatingSystem.IsIOS() && !OperatingSystem.IsTvOS()) return;
+
+            var assembly = typeof(FmodServer).Assembly;
+            if (NativeLibrary.TryLoad("__Internal", assembly, null, out var handle) &&
+                NativeLibrary.TryGetExport(handle, "fmodgd_register_ios_suspend_callback", out var funcPtr))
+            {
+                unsafe
+                {
+                    var registerFunc = (delegate* unmanaged[Cdecl]<delegate* unmanaged[Cdecl]<bool, void>, void>)funcPtr;
+                    registerFunc(&IosInterruptionBridge.OnIosInterruption);
+                    FmodDiagnostics.Log("Registered iOS Audio Session interruption callback.");
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            FmodDiagnostics.LogWarning($"Failed to register iOS interruption callback: {ex.Message}");
+        }
+    }
+
 
     public void Initialize()
     {
@@ -475,6 +514,12 @@ public partial class FmodServer : Node
             if (shouldShowOverlay)
                 Diagnostics.ShowDebugHud(this, (ScreenPosition)FmodServerConfig.OverlayPosition,
                     FmodServerConfig.OverlayFontSize);
+        }
+
+        // 13. Register iOS Audio Interruption Handler if on iOS
+        if (OperatingSystem.IsIOS() || OperatingSystem.IsTvOS())
+        {
+            RegisterIosInterruptionHandler();
         }
 
         Diagnostics.ProcessPendingLogs();

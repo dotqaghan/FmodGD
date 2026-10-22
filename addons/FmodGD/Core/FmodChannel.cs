@@ -1,6 +1,6 @@
 using Addons.FmodGD.Interop;
 
-namespace Addons.FmodGD.Studio;
+namespace Addons.FmodGD.Core;
 
 /// <summary>
 ///     A source of audio signal that connects to the <see cref="ChannelGroup" /> mixing hierarchy.

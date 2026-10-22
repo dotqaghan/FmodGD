@@ -1,6 +1,7 @@
 using System;
 using System.Buffers;
 using System.Text;
+using Addons.FmodGD.Core;
 using Addons.FmodGD.Interop;
 
 namespace Addons.FmodGD.Studio;

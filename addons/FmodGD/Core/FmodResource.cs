@@ -1,6 +1,7 @@
 using System;
 
-namespace Addons.FmodGD.Studio;
+// ReSharper disable once CheckNamespace
+namespace Addons.FmodGD.Core;
 
 /// <summary>
 ///     Base class for managed objects wrapping native FMOD handles with a managed lifetime.

@@ -2,7 +2,8 @@ using System;
 using System.Runtime.InteropServices;
 using System.Text;
 
-namespace Addons.FmodGD.Studio;
+// ReSharper disable once CheckNamespace
+namespace Addons.FmodGD.Core;
 
 /// <summary>
 ///     A utility class for passing strings to the FMOD API.

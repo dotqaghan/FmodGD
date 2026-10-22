@@ -1,5 +1,6 @@
 using System;
 using System.Text;
+using Addons.FmodGD.Core;
 using Addons.FmodGD.Studio;
 using Godot;
 

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Concurrent;
 using System.IO;
 using System.Threading;
+using Addons.FmodGD.Core;
 using Godot;
 using Addons.FmodGD.Studio;
 using Addons.FmodGD.Interop;

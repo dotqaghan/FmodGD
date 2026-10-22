@@ -20,7 +20,11 @@ public static unsafe partial class Fmod
 {
     public static unsafe partial class Studio
     {
+#if GODOT_IOS || IOS
+        public const string DllName = "__Internal";
+#else
         public const string DllName = "fmodstudio";
+#endif
 
 
         // FMOD Studio constants

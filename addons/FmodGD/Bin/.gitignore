@@ -1,7 +1,8 @@
 Linux/*
 Mac/*
-Android/*
 Windows/*
+Android/*
+iOS/*
 
 # Unignore .gitkeep to preserve directory structure
 !*/.gitkeep
