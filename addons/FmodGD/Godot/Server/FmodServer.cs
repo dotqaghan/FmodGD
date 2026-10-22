@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Runtime.Loader;
@@ -9,9 +8,8 @@ using Addons.FmodGD.Interop;
 using Addons.FmodGD.Studio;
 using Godot;
 
+// ReSharper disable once CheckNamespace
 namespace Addons.FmodGD;
-
-using Interop_Fmod = Interop.Fmod;
 
 /// <summary>
 ///     A manager class that owns the FMOD Studio System lifetime, intended to be autoloaded.
@@ -49,7 +47,7 @@ public partial class FmodServer : Node
     static FmodServer()
     {
         var alc = AssemblyLoadContext.GetLoadContext(typeof(FmodServer).Assembly);
-        if (alc != null && alc.IsCollectible) alc.Unloading += _ => Shutdown();
+        if (alc is { IsCollectible: true }) alc.Unloading += _ => Shutdown();
     }
 
     private readonly FmodBankManager _banks;
@@ -122,7 +120,7 @@ public partial class FmodServer : Node
     public FmodSystem CoreSystem { get; private set; } = null!;
     internal GodotFileSystem? FileSystem { get; private set; }
 
-    public bool IsInitialized => _initState == InitState.Success && FmodStudioSystem != null && !FmodStudioSystem.IsDisposed;
+    public bool IsInitialized => _initState == InitState.Success && !FmodStudioSystem.IsDisposed;
     public bool IsNoSoundMode { get; private set; }
     public bool IsMixerSuspended { get; private set; }
 
@@ -143,6 +141,8 @@ public partial class FmodServer : Node
 
     private static void EmitBanksReloaded()
     {
+        _instance?._cache.Clear();
+        _instance?._buses.Clear();
         BanksReloaded?.Invoke();
     }
 
@@ -349,7 +349,7 @@ public partial class FmodServer : Node
         // 4. Configure Software Format
         try
         {
-            CoreSystem.SoftwareFormat = (FmodServerConfig.SampleRate, (Interop_Fmod.SpeakerMode)FmodServerConfig.SpeakerMode,
+            CoreSystem.SoftwareFormat = (FmodServerConfig.SampleRate, (Fmod.SpeakerMode)FmodServerConfig.SpeakerMode,
                 FmodServerConfig.RawSpeakersCount);
         }
         catch (Exception ex)
@@ -375,8 +375,8 @@ public partial class FmodServer : Node
         }
 
         // 6. Setup Studio/Core Initialization Flags
-        var studioInitFlags = Interop_Fmod.Studio.InitFlags.Normal;
-        const Interop_Fmod.InitFlags coreInitFlags = Fmod.InitFlags.Normal | Fmod.InitFlags._3DRightHanded;
+        var studioInitFlags = Fmod.Studio.InitFlags.Normal;
+        const Fmod.InitFlags coreInitFlags = Fmod.InitFlags.Normal | Fmod.InitFlags._3DRightHanded;
 
         if (FmodServerConfig.IsLiveUpdateEnabled)
             studioInitFlags |= Fmod.Studio.InitFlags.LiveUpdate;
@@ -405,9 +405,9 @@ public partial class FmodServer : Node
         {
             try
             {
-                var outputType = (Interop_Fmod.OutputType)FmodServerConfig.OutputType;
+                var outputType = (Fmod.OutputType)FmodServerConfig.OutputType;
                 CoreSystem.Output = outputType;
-                if (outputType is Interop_Fmod.OutputType.NoSound or Interop_Fmod.OutputType.NoSoundNrt)
+                if (outputType is Fmod.OutputType.NoSound or Fmod.OutputType.NoSoundNrt)
                 {
                     IsNoSoundMode = true;
                 }
@@ -594,7 +594,11 @@ public partial class FmodServer : Node
 
         // 2. Process deferred unloads and async bank loads
         var loadedBanks = new List<string>();
-        Banks.Update(() => _cache.Clear(), loadedBanks);
+        Banks.Update(() =>
+        {
+            _cache.Clear();
+            _buses.Clear();
+        }, loadedBanks);
 
         // 3. Emit bank loaded signals
         foreach (var rawPath in loadedBanks) EmitSignal(SignalName.BankLoaded, rawPath);

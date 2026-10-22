@@ -1,8 +1,8 @@
 using System.Collections.Generic;
 using Addons.FmodGD.Core;
-using Addons.FmodGD.Studio;
 using Godot;
 
+// ReSharper disable once CheckNamespace
 namespace Addons.FmodGD;
 
 /// <summary>
@@ -26,7 +26,7 @@ public partial class FmodGlobalParameterTrigger : FmodParameterTriggerBase
     protected override IEnumerable<(string Name, float Min, float Max, float DefaultVal)> GetAvailableParameters()
     {
         if (!FmodServer.HasInstance || !FmodServer.Instance!.IsInitialized) yield break;
-        var globalParams = FmodServer.Parameters.GetAllDescriptions();
+        var globalParams = FmodServer.Parameters.GetAll();
         foreach (var paramDesc in globalParams)
             yield return (paramDesc.Name, paramDesc.Minimum, paramDesc.Maximum, paramDesc.DefaultValue);
     }

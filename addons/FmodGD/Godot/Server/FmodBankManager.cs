@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Threading;
 using Addons.FmodGD.Core;
 using Addons.FmodGD.Interop;
@@ -37,6 +38,98 @@ public sealed class FmodBankManager(Func<FmodStudioSystem?> studioProvider)
         {
             lock (_lock)
                 return _bankRegistry.Count;
+        }
+    }
+
+    /// <summary>
+    ///     Whether any bank metadata or sample data is currently loading in the background.
+    /// </summary>
+    public bool IsLoading => AnySampleDataLoading();
+
+    /// <summary>
+    ///     Blocks until all pending asynchronous bank metadata and sample loading has completed.
+    /// </summary>
+    public void WaitForAllLoads()
+    {
+        var studio = Studio;
+        if (studio == null || studio.IsDisposed) return;
+
+        while (true)
+        {
+            bool hasLoadingBanks;
+            lock (_lock)
+            {
+                hasLoadingBanks = _loadingBanks.Count > 0;
+            }
+
+            if (!hasLoadingBanks && !AnySampleDataLoading())
+                break;
+
+            studio.Update();
+            Update();
+
+            try
+            {
+                studio.FlushCommands();
+                studio.FlushSampleLoading();
+            }
+            catch (FmodException)
+            {
+            }
+
+            if (!AnySampleDataLoading())
+                break;
+
+            Thread.Sleep(1);
+        }
+
+        try
+        {
+            studio.FlushCommands();
+            studio.FlushSampleLoading();
+        }
+        catch (FmodException)
+        {
+        }
+    }
+
+    /// <summary>
+    ///     Checks if an FMOD bank is loaded into memory by path or name.
+    /// </summary>
+    public bool Has(string pathOrName)
+    {
+        var absolutePath = ResolvePath(pathOrName) ?? pathOrName;
+        lock (_lock)
+        {
+            return _bankRegistry.ContainsKey(absolutePath) || _persistentBanks.Contains(absolutePath);
+        }
+    }
+
+    /// <summary>
+    ///     Enumerates all currently loaded FMOD Bank wrappers from the Studio system.
+    /// </summary>
+    public IReadOnlyList<FmodBank> GetAll()
+    {
+        var studio = Studio;
+        if (studio == null || studio.IsDisposed) return Array.Empty<FmodBank>();
+        try
+        {
+            return studio.GetBankList();
+        }
+        catch (FmodException)
+        {
+            return Array.Empty<FmodBank>();
+        }
+    }
+
+    /// <summary>
+    ///     Enumerates the paths of all currently loaded banks.
+    /// </summary>
+    public IReadOnlyList<string> GetAllPaths()
+    {
+        lock (_lock)
+        {
+            return [.. _bankRegistry.Keys.Concat(_persistentBanks).Distinct(StringComparer.OrdinalIgnoreCase)];
         }
     }
 
@@ -621,14 +714,6 @@ public sealed class FmodBankManager(Func<FmodStudioSystem?> studioProvider)
         return Fmod.Result.Ok;
     }
 
-    public bool IsLoaded(string path)
-    {
-        var absolutePath = ResolvePath(path) ?? path;
-        lock (_lock)
-        {
-            return _bankRegistry.ContainsKey(absolutePath) || _persistentBanks.Contains(absolutePath);
-        }
-    }
 
     /// <summary>
     ///     Returns the current active reference count for the specified bank.
@@ -690,53 +775,7 @@ public sealed class FmodBankManager(Func<FmodStudioSystem?> studioProvider)
         }
     }
 
-    /// <summary>
-    ///     Blocks until all pending asynchronous bank metadata and sample data loading commands finish.
-    ///     Flushes command buffers and sample queues.
-    /// </summary>
-    public void WaitForAllSampleLoading()
-    {
-        var studio = Studio;
-        if (studio == null || studio.IsDisposed) return;
 
-        while (true)
-        {
-            bool hasLoadingBanks;
-            lock (_lock)
-            {
-                hasLoadingBanks = _loadingBanks.Count > 0;
-            }
-
-            if (!hasLoadingBanks && !AnySampleDataLoading())
-                break;
-
-            studio.Update();
-            Update();
-
-            try
-            {
-                studio.FlushCommands();
-                studio.FlushSampleLoading();
-            }
-            catch (FmodException)
-            {
-            }
-
-            if (!AnySampleDataLoading())
-                break;
-
-            Thread.Sleep(1);
-        }
-
-        try
-        {
-            studio.FlushCommands();
-            studio.FlushSampleLoading();
-        }
-        catch (FmodException)
-        {
-        }
-    }
 
     /// <summary>
     ///     Preloads non-streaming audio sample data for all events in the specified bank.

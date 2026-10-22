@@ -5,6 +5,7 @@ using System.Threading.Tasks;
 using Addons.FmodGD.Interop;
 using Godot;
 using Godot.Collections;
+using Array = System.Array;
 using FileAccess = Godot.FileAccess;
 
 // ReSharper disable once CheckNamespace
@@ -19,10 +20,10 @@ namespace Addons.FmodGD;
 public partial class FmodBankLoader : Node
 {
     [Signal]
-    public delegate void BankLoadedEventHandler(string bankPath);
+    public delegate void AllBanksLoadedEventHandler();
 
     [Signal]
-    public delegate void AllBanksLoadedEventHandler();
+    public delegate void BankLoadedEventHandler(string bankPath);
 
     private static readonly StringName PropBankPaths = "bank_paths";
     private static readonly StringName PropBankGuids = "bank_guids";
@@ -79,7 +80,7 @@ public partial class FmodBankLoader : Node
     }
 
     /// <summary>
-    ///     Loads all configured banks immediately (or asynchronously if <see cref="LoadAsync"/> is enabled).
+    ///     Loads all configured banks immediately (or asynchronously if <see cref="LoadAsync" /> is enabled).
     /// </summary>
     public void LoadBanks()
     {
@@ -123,7 +124,7 @@ public partial class FmodBankLoader : Node
 
                     if (!LoadAsync)
                         EmitSignal(SignalName.BankLoaded, filePath);
-                    else if (FmodServer.Banks.IsLoaded(filePath))
+                    else if (FmodServer.Banks.Has(filePath))
                         Callable.From(() => EmitSignal(SignalName.BankLoaded, filePath)).CallDeferred();
                     else
                         _pendingAsyncLoads.Add(filePath);
@@ -189,10 +190,7 @@ public partial class FmodBankLoader : Node
 
         EmitSignal(SignalName.BankLoaded, bankPath);
 
-        if (_pendingAsyncLoads.Remove(bankPath) && _pendingAsyncLoads.Count == 0)
-        {
-            EmitSignal(SignalName.AllBanksLoaded);
-        }
+        if (_pendingAsyncLoads.Remove(bankPath) && _pendingAsyncLoads.Count == 0) EmitSignal(SignalName.AllBanksLoaded);
     }
 
     private static string? ResolveBankPath(string path, string guid)
@@ -270,7 +268,7 @@ public partial class FmodBankLoader : Node
             if (_bankPaths.Length > 0)
                 return _bankPaths;
             if (_bankGuids.Length == 0)
-                return System.Array.Empty<string>();
+                return Array.Empty<string>();
 
             var paths = new List<string>();
             foreach (var guidStr in _bankGuids)

@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
+using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Addons.FmodGD.Core;
@@ -13,17 +15,48 @@ namespace Addons.FmodGD;
 
 public class FmodEventPlayback
 {
-    private string _eventPath = "";
+    private readonly ConcurrentQueue<DeferredCallback> _deferredCallbacks = new();
+    private readonly ConcurrentQueue<DeferredEvent> _deferredGeneralEvents = new();
+    private readonly HashSet<string> _globalParameterNames = new();
+
+    private readonly Node _ownerNode;
+    private readonly Dictionary<string, Fmod.Studio.ParameterId> _parameterIds = new();
+    private readonly Dictionary<string, float> _parameterValues = new();
     private FmodEventReference? _event;
+
+    private string _eventGuid = "";
+    private string _eventPath = "";
+
+    private GCHandle _gcHandle;
+    private bool _hasStarted;
+
+    private bool _overrideAttenuation;
+    private float _overrideMaxDistance = -1.0f;
+    private float _overrideMinDistance = -1.0f;
+
+    private FmodTriggerEvent _playOn = FmodTriggerEvent.None;
+    private bool _playbackQueued;
+
+    private FmodTriggerEvent _stopOn = FmodTriggerEvent.None;
+
+    public FmodEventPlayback(Node ownerNode)
+    {
+        _ownerNode = ownerNode;
+        TriggerHelper = new FmodTriggerHelper(ownerNode)
+        {
+            TriggerOn = _playOn,
+            ResetOn = _stopOn,
+            OnTrigger = _ => Play(),
+            OnReset = _ => Stop(AllowFadeout ? Fmod.Studio.StopMode.AllowFadeOut : Fmod.Studio.StopMode.Immediate)
+        };
+    }
 
     public FmodEventReference? Event
     {
         get
         {
             if (_event == null && (!string.IsNullOrEmpty(_eventPath) || !string.IsNullOrEmpty(_eventGuid)))
-            {
                 _event = new FmodEventReference(_eventPath, _eventGuid);
-            }
 
             return _event;
         }
@@ -41,10 +74,7 @@ public class FmodEventPlayback
             {
                 DestroyInstance();
                 _playbackQueued = false;
-                if (FmodServer.Instance != null)
-                {
-                    FmodServer.Instance.BankLoaded -= OnBankLoaded;
-                }
+                if (FmodServer.Instance != null) FmodServer.Instance.BankLoaded -= OnBankLoaded;
             }
             else if (changed && FmodEventInstance != null)
             {
@@ -59,9 +89,7 @@ public class FmodEventPlayback
         {
             if (string.IsNullOrEmpty(_eventPath) && !string.IsNullOrEmpty(EventGuid) && FmodServer.HasInstance &&
                 FmodServer.Instance!.IsInitialized)
-            {
                 ResolvePathFromGuid();
-            }
 
             return _eventPath;
         }
@@ -73,15 +101,10 @@ public class FmodEventPlayback
                 if (_event != null)
                     _event.Path = value;
 
-                if (FmodEventInstance != null)
-                {
-                    DestroyInstance();
-                }
+                if (FmodEventInstance != null) DestroyInstance();
             }
         }
     }
-
-    private string _eventGuid = "";
 
     public string EventGuid
     {
@@ -94,10 +117,7 @@ public class FmodEventPlayback
                 if (_event != null)
                     _event.Guid = value;
 
-                if (FmodEventInstance != null)
-                {
-                    DestroyInstance();
-                }
+                if (FmodEventInstance != null) DestroyInstance();
             }
         }
     }
@@ -107,34 +127,6 @@ public class FmodEventPlayback
     public bool PreloadEvent { get; set; } = true;
     public string ProgrammerSoundKey { get; set; } = "";
     private FmodSound? ProgrammerSound { get; set; }
-
-    public void SetProgrammerSound(string key)
-    {
-        ProgrammerSoundKey = key;
-        ProgrammerSound = null;
-        if (FmodEventInstance is { IsDisposed: false })
-        {
-            FmodEventInstance.SetProgrammerSound(key);
-        }
-    }
-
-    public void SetProgrammerSound(FmodSound sound)
-    {
-        ProgrammerSound = sound;
-        ProgrammerSoundKey = "";
-        if (FmodEventInstance is { IsDisposed: false })
-        {
-            FmodEventInstance.SetProgrammerSound(sound);
-        }
-    }
-
-    public void PlayDialogue(string? key = null)
-    {
-        if (!string.IsNullOrEmpty(key))
-            ProgrammerSoundKey = key;
-
-        Play();
-    }
 
     public bool PreloadSamples
     {
@@ -182,19 +174,15 @@ public class FmodEventPlayback
         }
     }
 
-    private FmodTriggerEvent _playOn = FmodTriggerEvent.None;
-
     public FmodTriggerEvent PlayOn
     {
         get => _playOn;
         set
         {
             _playOn = value;
-            _triggerHelper.TriggerOn = value;
+            TriggerHelper.TriggerOn = value;
         }
     }
-
-    private FmodTriggerEvent _stopOn = FmodTriggerEvent.None;
 
     public FmodTriggerEvent StopOn
     {
@@ -202,7 +190,7 @@ public class FmodEventPlayback
         set
         {
             _stopOn = value;
-            _triggerHelper.ResetOn = value;
+            TriggerHelper.ResetOn = value;
         }
     }
 
@@ -214,10 +202,6 @@ public class FmodEventPlayback
 
     public FmodEventInstance? FmodEventInstance { get; private set; }
 
-    private bool _overrideAttenuation;
-    private float _overrideMinDistance = -1.0f;
-    private float _overrideMaxDistance = -1.0f;
-
     public bool OverrideAttenuation
     {
         get => _overrideAttenuation;
@@ -225,14 +209,12 @@ public class FmodEventPlayback
         {
             _overrideAttenuation = value;
             if (value && _overrideMinDistance < 0 && _overrideMaxDistance < 0)
-            {
                 if (GetEventDescription(out var desc) == Fmod.Result.Ok)
                 {
                     var (defMin, defMax) = desc.MinMaxDistance;
                     _overrideMinDistance = defMin;
                     _overrideMaxDistance = defMax;
                 }
-            }
 
             if (FmodEventInstance != null)
                 ApplyAttenuationOverrides(FmodEventInstance);
@@ -259,6 +241,30 @@ public class FmodEventPlayback
             if (FmodEventInstance != null && _overrideAttenuation && value >= 0f)
                 FmodEventInstance.SetProperty(Fmod.Studio.EventProperty.MaximumDistance, value);
         }
+    }
+
+    public FmodTriggerHelper TriggerHelper { get; }
+
+    public void SetProgrammerSound(string key)
+    {
+        ProgrammerSoundKey = key;
+        ProgrammerSound = null;
+        if (FmodEventInstance is { IsDisposed: false }) FmodEventInstance.SetProgrammerSound(key);
+    }
+
+    public void SetProgrammerSound(FmodSound sound)
+    {
+        ProgrammerSound = sound;
+        ProgrammerSoundKey = "";
+        if (FmodEventInstance is { IsDisposed: false }) FmodEventInstance.SetProgrammerSound(sound);
+    }
+
+    public void PlayDialogue(string? key = null)
+    {
+        if (!string.IsNullOrEmpty(key))
+            ProgrammerSoundKey = key;
+
+        Play();
     }
 
     private void ApplyAttenuationOverrides(FmodEventInstance instance)
@@ -305,52 +311,6 @@ public class FmodEventPlayback
     public event Action<string, int>? OnTimelineMarker;
     public event Action<int>? OnEventStateChanged;
 
-    private GCHandle _gcHandle;
-    private bool _playbackQueued;
-    private bool _hasStarted;
-
-    private struct DeferredCallback
-    {
-        public Fmod.Studio.EventCallbackType Type;
-        public string? MarkerName;
-        public int MarkerPosition;
-        public int BeatBar;
-        public int BeatBeat;
-        public int BeatPosition;
-        public float BeatTempo;
-        public int BeatTimeSignatureUpper;
-        public int BeatTimeSignatureLower;
-    }
-
-    private struct DeferredEvent
-    {
-        public Fmod.Studio.EventCallbackType Type;
-        public Fmod.Studio.EventInstance InstanceHandle;
-    }
-
-    private readonly ConcurrentQueue<DeferredCallback> _deferredCallbacks = new();
-    private readonly ConcurrentQueue<DeferredEvent> _deferredGeneralEvents = new();
-    private readonly Dictionary<string, float> _parameterValues = new();
-    private readonly Dictionary<string, Fmod.Studio.ParameterId> _parameterIds = new();
-    private readonly HashSet<string> _globalParameterNames = new();
-
-    private readonly Node _ownerNode;
-    private readonly FmodTriggerHelper _triggerHelper;
-
-    public FmodTriggerHelper TriggerHelper => _triggerHelper;
-
-    public FmodEventPlayback(Node ownerNode)
-    {
-        _ownerNode = ownerNode;
-        _triggerHelper = new FmodTriggerHelper(ownerNode)
-        {
-            TriggerOn = _playOn,
-            ResetOn = _stopOn,
-            OnTrigger = _ => Play(),
-            OnReset = _ => Stop(AllowFadeout ? Fmod.Studio.StopMode.AllowFadeOut : Fmod.Studio.StopMode.Immediate)
-        };
-    }
-
     private void OnBankLoaded(string bankPath)
     {
         if (_playbackQueued)
@@ -358,7 +318,7 @@ public class FmodEventPlayback
             FmodDiagnostics.Log($"Retrying setup for queued event '{EventPath}' after bank load.", _ownerNode);
             SetupInstance();
             if (FmodEventInstance == null) return;
-            
+
             if (FmodServer.Instance != null) FmodServer.Instance.BankLoaded -= OnBankLoaded;
 
             if (_hasStarted) FmodEventInstance?.Start();
@@ -378,9 +338,7 @@ public class FmodEventPlayback
 
             var gcHandle = GCHandle.FromIntPtr(new IntPtr(userData));
             if (gcHandle is { IsAllocated: true, Target: FmodEventPlayback playback })
-            {
                 playback.ProcessCallback(type, eventPtr, (IntPtr)parameters);
-            }
         }
         catch
         {
@@ -399,7 +357,7 @@ public class FmodEventPlayback
         // 1. Invoke low-latency audio-thread callback (UNSAFE)
         if (OnAudioThreadEventCallback != null)
         {
-            var instance = FmodEventInstance ?? new FmodEventInstance(instanceHandle, owner: false);
+            var instance = FmodEventInstance ?? new FmodEventInstance(instanceHandle, false);
             OnAudioThreadEventCallback.Invoke(type, instance, parameters);
         }
 
@@ -452,17 +410,13 @@ public class FmodEventPlayback
             return true;
 
         if (FmodEventInstance != null)
-        {
             try
             {
                 var desc = FmodEventInstance.Description;
                 var paramDesc = desc.GetParameterDescriptionByName(name);
                 id = paramDesc.Id;
                 _parameterIds[name] = id;
-                if (paramDesc.IsGlobal)
-                {
-                    _globalParameterNames.Add(name);
-                }
+                if (paramDesc.IsGlobal) _globalParameterNames.Add(name);
 
                 return true;
             }
@@ -470,7 +424,6 @@ public class FmodEventPlayback
             {
                 // ignore
             }
-        }
 
         id = default;
         return false;
@@ -519,11 +472,9 @@ public class FmodEventPlayback
             }
 
             if (!string.IsNullOrWhiteSpace(EventPath) || !string.IsNullOrWhiteSpace(EventGuid))
-            {
                 FmodDiagnostics.LogError(
                     $"Could not find event (Path: {EventPath}, GUID: {EventGuid}): {Fmod.ErrorString(result)}",
                     _ownerNode);
-            }
 
             return;
         }
@@ -552,13 +503,8 @@ public class FmodEventPlayback
             }
 
             if (!string.IsNullOrEmpty(ProgrammerSoundKey))
-            {
                 FmodEventInstance.SetProgrammerSound(ProgrammerSoundKey);
-            }
-            else if (ProgrammerSound != null)
-            {
-                FmodEventInstance.SetProgrammerSound(ProgrammerSound);
-            }
+            else if (ProgrammerSound != null) FmodEventInstance.SetProgrammerSound(ProgrammerSound);
 
             ApplyParametersTo(FmodEventInstance);
 
@@ -585,7 +531,7 @@ public class FmodEventPlayback
         if (!listeners.HasActiveListeners)
             return false;
 
-        if (!GetMinMaxDistance(out _, out var maxDistance, out bool is3D) || !is3D || maxDistance <= 0f)
+        if (!GetMinMaxDistance(out _, out var maxDistance, out var is3D) || !is3D || maxDistance <= 0f)
             return false;
 
         float distSq;
@@ -638,8 +584,10 @@ public class FmodEventPlayback
         FmodEventInstance?.Start();
     }
 
-    public void Stop(bool allowFadeOut = true) =>
+    public void Stop(bool allowFadeOut = true)
+    {
         Stop(allowFadeOut ? Fmod.Studio.StopMode.AllowFadeOut : Fmod.Studio.StopMode.Immediate);
+    }
 
     public void Stop(Fmod.Studio.StopMode mode)
     {
@@ -742,7 +690,7 @@ public class FmodEventPlayback
         _parameterValues[name] = value;
         if (FmodEventInstance != null)
         {
-            if (name.Length == 16 && ulong.TryParse(name, System.Globalization.NumberStyles.HexNumber, null,
+            if (name.Length == 16 && ulong.TryParse(name, NumberStyles.HexNumber, null,
                     out var hexNumericId))
             {
                 SetParameter(hexNumericId, value, ignoreSeekSpeed);
@@ -770,11 +718,9 @@ public class FmodEventPlayback
 
         if (FmodEventInstance != null)
         {
-            if (name.Length == 16 && ulong.TryParse(name, System.Globalization.NumberStyles.HexNumber, null,
+            if (name.Length == 16 && ulong.TryParse(name, NumberStyles.HexNumber, null,
                     out var hexNumericId))
-            {
                 return GetParameter(hexNumericId);
-            }
 
             try
             {
@@ -802,7 +748,6 @@ public class FmodEventPlayback
     {
         var hexKey = $"{id:x16}";
         if (FmodEventInstance != null)
-        {
             try
             {
                 var value = FmodEventInstance.GetParameterById(id.ToFmodParameterId()).Value;
@@ -813,7 +758,6 @@ public class FmodEventPlayback
             {
                 // ignore
             }
-        }
 
         return _parameterValues.GetValueOrDefault(hexKey);
     }
@@ -857,7 +801,6 @@ public class FmodEventPlayback
         if (!string.IsNullOrEmpty(EventGuid))
         {
             if (Fmod.Guid.TryParse(EventGuid, out var guid))
-            {
                 try
                 {
                     desc = FmodServer.Instance.FmodStudioSystem.GetEventById(guid);
@@ -867,13 +810,11 @@ public class FmodEventPlayback
                 {
                     return ex.Result;
                 }
-            }
 
             return Fmod.Result.ErrInvalidParam;
         }
 
         if (!string.IsNullOrEmpty(EventPath))
-        {
             try
             {
                 desc = FmodServer.Instance.FmodStudioSystem.GetEvent(EventPath);
@@ -883,13 +824,12 @@ public class FmodEventPlayback
             {
                 return ex.Result;
             }
-        }
 
         return Fmod.Result.ErrEventNotFound;
     }
 
     public bool TryGetEventDescription(
-        [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out FmodEventDescription? desc)
+        [NotNullWhen(true)] out FmodEventDescription? desc)
     {
         var res = GetEventDescription(out var d);
         desc = res == Fmod.Result.Ok ? d : null;
@@ -901,14 +841,13 @@ public class FmodEventPlayback
         // 1. Process deferred general callbacks on main thread
         while (_deferredGeneralEvents.TryDequeue(out var evt))
         {
-            var instance = FmodEventInstance ?? new FmodEventInstance(evt.InstanceHandle, owner: false);
+            var instance = FmodEventInstance ?? new FmodEventInstance(evt.InstanceHandle, false);
             OnEventCallback?.Invoke(evt.Type, instance);
             OnEventStateChanged?.Invoke((int)evt.Type);
         }
 
         // 2. Process deferred timeline callbacks on main thread
         while (_deferredCallbacks.TryDequeue(out var callbackInfo))
-        {
             switch (callbackInfo.Type)
             {
                 case Fmod.Studio.EventCallbackType.TimelineBeat:
@@ -929,7 +868,6 @@ public class FmodEventPlayback
                     OnEventStateChanged?.Invoke((int)callbackInfo.Type);
                     break;
             }
-        }
 
         // 3. Virtualization & distance culling
         if (_hasStarted && FmodServerConfig.StopEventsOutsideMaxDistance)
@@ -974,7 +912,7 @@ public class FmodEventPlayback
 
     public void OnEnterTree()
     {
-        _triggerHelper.CheckLifecycleEvent(FmodTriggerEvent.TreeEntered);
+        TriggerHelper.CheckLifecycleEvent(FmodTriggerEvent.TreeEntered);
     }
 
     public void OnReady()
@@ -991,7 +929,7 @@ public class FmodEventPlayback
                     {
                     }
 
-            if (PreloadEvent || PlayOn == FmodTriggerEvent.Ready) 
+            if (PreloadEvent || PlayOn == FmodTriggerEvent.Ready)
                 SetupInstance();
 
             if (PlayOn == FmodTriggerEvent.Ready)
@@ -1002,25 +940,23 @@ public class FmodEventPlayback
             _playbackQueued = false;
         }
 
-        _triggerHelper.TriggerOn = PlayOn;
-        _triggerHelper.ResetOn = StopOn;
-        _triggerHelper.Bind();
-        _triggerHelper.CheckLifecycleEvent(FmodTriggerEvent.Ready);
+        TriggerHelper.TriggerOn = PlayOn;
+        TriggerHelper.ResetOn = StopOn;
+        TriggerHelper.Bind();
+        TriggerHelper.CheckLifecycleEvent(FmodTriggerEvent.Ready);
     }
 
     public void OnExitTree()
     {
-        _triggerHelper.CheckLifecycleEvent(FmodTriggerEvent.TreeExiting);
-        _triggerHelper.Unbind();
+        TriggerHelper.CheckLifecycleEvent(FmodTriggerEvent.TreeExiting);
+        TriggerHelper.Unbind();
 
-        if (FmodServer.Instance != null) 
+        if (FmodServer.Instance != null)
             FmodServer.Instance.BankLoaded -= OnBankLoaded;
 
         Stop(AllowFadeout ? Fmod.Studio.StopMode.AllowFadeOut : Fmod.Studio.StopMode.Immediate);
         if (PreloadSamples)
-        {
             if (GetEventDescription(out var desc) == Fmod.Result.Ok)
-            {
                 try
                 {
                     desc.UnloadSampleData();
@@ -1028,8 +964,6 @@ public class FmodEventPlayback
                 catch (FmodException)
                 {
                 }
-            }
-        }
 
         DestroyInstance();
     }
@@ -1051,7 +985,10 @@ public class FmodEventPlayback
         }
     }
 
-    public Dictionary<string, float> GetParameterValues() => _parameterValues;
+    public Dictionary<string, float> GetParameterValues()
+    {
+        return _parameterValues;
+    }
 
     public void ResolveGuidFromPath(Action? notifyChanged = null)
     {
@@ -1090,7 +1027,7 @@ public class FmodEventPlayback
         if (string.IsNullOrWhiteSpace(EventGuid)) return;
         if (FmodServer.Instance == null || !FmodServer.Instance.IsInitialized) return;
         if (!Fmod.Guid.TryParse(EventGuid, out var guid)) return;
-        
+
         string? path = null;
         try
         {
@@ -1101,10 +1038,7 @@ public class FmodEventPlayback
             try
             {
                 var res = FmodServer.Cache.GetEventDescription(new FmodEventReference("", EventGuid), out var desc);
-                if (res == Fmod.Result.Ok)
-                {
-                    path = desc.Path;
-                }
+                if (res == Fmod.Result.Ok && desc != null) path = desc.Path;
             }
             catch (FmodException)
             {
@@ -1120,5 +1054,24 @@ public class FmodEventPlayback
 
             notifyChanged?.Invoke();
         }
+    }
+
+    private struct DeferredCallback
+    {
+        public Fmod.Studio.EventCallbackType Type;
+        public string? MarkerName;
+        public int MarkerPosition;
+        public int BeatBar;
+        public int BeatBeat;
+        public int BeatPosition;
+        public float BeatTempo;
+        public int BeatTimeSignatureUpper;
+        public int BeatTimeSignatureLower;
+    }
+
+    private struct DeferredEvent
+    {
+        public Fmod.Studio.EventCallbackType Type;
+        public Fmod.Studio.EventInstance InstanceHandle;
     }
 }

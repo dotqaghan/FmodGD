@@ -268,7 +268,7 @@ public partial class FmodEditorPropertyEventReference : FmodEditorPropertyBase
             return;
 
         var res = FmodServer.Cache.GetEventDescription(new FmodEventReference(path), out var desc);
-        if (res != Fmod.Result.Ok) return;
+        if (res != Fmod.Result.Ok || desc == null) return;
 
         try
         {
@@ -296,7 +296,7 @@ public partial class FmodEditorPropertyEventReference : FmodEditorPropertyBase
         catch (FmodException)
         {
             var res = FmodServer.Cache.GetEventDescription(new FmodEventReference("", guidStr), out var desc);
-            if (res == Fmod.Result.Ok)
+            if (res == Fmod.Result.Ok && desc != null)
                 try
                 {
                     resolved = desc.Path;
@@ -368,7 +368,7 @@ public partial class FmodEditorPropertyEventReference : FmodEditorPropertyBase
 
         var tempRef = new FmodEventReference(_currentPath, _currentGuid);
         var result = FmodServer.Cache.GetEventDescription(tempRef, out var desc);
-        if (result != Fmod.Result.Ok) return;
+        if (result != Fmod.Result.Ok || desc == null) return;
 
         string realPath;
         string realGuid;
@@ -425,7 +425,7 @@ public partial class FmodEditorPropertyEventReference : FmodEditorPropertyBase
         var eventRef = new FmodEventReference(_currentPath, _currentGuid);
         var result = FmodServer.Cache.GetEventDescription(eventRef, out var desc);
 
-        if (result == Fmod.Result.Ok)
+        if (result == Fmod.Result.Ok && desc != null)
             try
             {
                 var realPath = desc.Path;
@@ -544,7 +544,7 @@ public partial class FmodEditorPropertyEventReference : FmodEditorPropertyBase
         {
             var eventRef = new FmodEventReference(_currentPath, _currentGuid);
             var result = FmodServer.Cache.GetEventDescription(eventRef, out var desc);
-            if (result != Fmod.Result.Ok)
+            if (result != Fmod.Result.Ok || desc == null)
             {
                 FmodDiagnostics.LogError($"Preview: Event not found ({Fmod.ErrorString(result)})");
                 return;

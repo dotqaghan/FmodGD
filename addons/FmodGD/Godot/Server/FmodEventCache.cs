@@ -1,38 +1,253 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
+using System.Threading;
 using Addons.FmodGD.Core;
-using Godot;
 using Addons.FmodGD.Interop;
 using Addons.FmodGD.Studio;
 
+// ReSharper disable once CheckNamespace
 namespace Addons.FmodGD;
 
-using Interop_Fmod = Interop.Fmod;
-
 /// <summary>
-/// Thread-safe caching service for FMOD Studio EventDescriptions and ParameterIds.
+///     Thread-safe caching service for FMOD Studio EventDescriptions, ParameterIds, and asset enumeration.
 /// </summary>
-public sealed class FmodEventCache
+public sealed class FmodEventCache(Func<FmodStudioSystem?> studioProvider)
 {
-    private readonly Func<FmodStudioSystem?> _studioProvider;
-    private readonly System.Threading.Lock _lock = new();
-    private readonly Dictionary<string, FmodEventDescription> _eventDescCache = new();
-    private readonly Dictionary<Interop_Fmod.Guid, FmodEventDescription> _eventGuidDescCache = new();
-    private readonly Dictionary<(Interop_Fmod.Guid EventId, string ParamName), Interop_Fmod.Studio.ParameterId> _paramIdCache = new();
+    private readonly Dictionary<string, FmodEventDescription> _eventDescCache = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<Fmod.Guid, FmodEventDescription> _eventGuidDescCache = new();
+    private readonly Lock _lock = new();
+    private readonly Dictionary<(Fmod.Guid EventId, string ParamName), Fmod.Studio.ParameterId> _paramIdCache = new();
+    private List<Fmod.Guid>? _allEventGuids;
+    private List<string>? _allEventPaths;
 
-    public FmodEventCache(Func<FmodStudioSystem?> studioProvider)
+    private List<FmodEventDescription>? _allEvents;
+
+    private FmodStudioSystem? Studio => studioProvider();
+
+    /// <summary>
+    ///     Indexer to retrieve an <see cref="FmodEventDescription" /> by event path or GUID string.
+    /// </summary>
+    public FmodEventDescription? this[string eventPath] => Get(eventPath);
+
+    /// <summary>
+    ///     Indexer to retrieve an <see cref="FmodEventDescription" /> by GUID.
+    /// </summary>
+    public FmodEventDescription? this[Fmod.Guid eventGuid] => Get(eventGuid);
+
+    /// <summary>
+    ///     Indexer to retrieve an <see cref="FmodEventDescription" /> by System.Guid.
+    /// </summary>
+    public FmodEventDescription? this[Guid eventGuid] => Get(eventGuid.ToFmodGuid());
+
+    /// <summary>
+    ///     Indexer to retrieve an <see cref="FmodEventDescription" /> using an <see cref="FmodEventReference" />.
+    /// </summary>
+    public FmodEventDescription? this[FmodEventReference eventRef] => Get(eventRef);
+
+    internal int CachedEventCount
     {
-        _studioProvider = studioProvider;
+        get
+        {
+            lock (_lock)
+            {
+                return _eventDescCache.Count;
+            }
+        }
     }
 
-    private FmodStudioSystem? Studio => _studioProvider();
-
-    public Interop_Fmod.Result GetEventDescription(string eventPath, out FmodEventDescription desc)
+    internal int CachedParameterCount
     {
-        desc = null!;
+        get
+        {
+            lock (_lock)
+            {
+                return _paramIdCache.Count;
+            }
+        }
+    }
+
+    /// <summary>
+    ///     Checks if an FMOD event exists in loaded banks by path or GUID string.
+    /// </summary>
+    public bool Has(string pathOrGuid)
+    {
+        return Get(pathOrGuid) != null;
+    }
+
+    /// <summary>
+    ///     Checks if an FMOD event exists in loaded banks by Fmod.Guid.
+    /// </summary>
+    public bool Has(Fmod.Guid guid)
+    {
+        return Get(guid) != null;
+    }
+
+    /// <summary>
+    ///     Checks if an FMOD event exists in loaded banks using an <see cref="FmodEventReference" />.
+    /// </summary>
+    public bool Has(FmodEventReference? eventRef)
+    {
+        return Get(eventRef) != null;
+    }
+
+    /// <summary>
+    ///     Enumerates all event descriptions across all loaded banks. Cached for performance.
+    /// </summary>
+    public IReadOnlyList<FmodEventDescription> GetAll()
+    {
+        lock (_lock)
+        {
+            if (_allEvents != null)
+                return _allEvents;
+        }
+
+        var studio = Studio;
+        if (studio == null || studio.IsDisposed) return Array.Empty<FmodEventDescription>();
+
+        var result = new List<FmodEventDescription>();
+        var seen = new HashSet<Fmod.Guid>();
+
+        try
+        {
+            foreach (var bank in studio.GetBankList())
+                try
+                {
+                    foreach (var ev in bank.EventList)
+                        try
+                        {
+                            var id = ev.Id;
+                            if (seen.Add(id))
+                            {
+                                result.Add(ev);
+                                _eventGuidDescCache[id] = ev;
+                                var p = ev.Path;
+                                if (!string.IsNullOrEmpty(p)) _eventDescCache[p] = ev;
+                            }
+                        }
+                        catch (FmodException)
+                        {
+                        }
+                }
+                catch (FmodException)
+                {
+                }
+        }
+        catch (FmodException)
+        {
+        }
+
+        lock (_lock)
+        {
+            _allEvents = result;
+            return _allEvents;
+        }
+    }
+
+    /// <summary>
+    ///     Enumerates all unique event paths across loaded banks, sorted alphabetically. Cached for performance.
+    /// </summary>
+    public IReadOnlyList<string> GetAllPaths()
+    {
+        lock (_lock)
+        {
+            if (_allEventPaths != null)
+                return _allEventPaths;
+        }
+
+        var events = GetAll();
+        var paths = new List<string>(events.Count);
+        foreach (var ev in events)
+            try
+            {
+                var p = ev.Path;
+                if (!string.IsNullOrEmpty(p)) paths.Add(p);
+            }
+            catch (FmodException)
+            {
+            }
+
+        paths.Sort(StringComparer.OrdinalIgnoreCase);
+
+        lock (_lock)
+        {
+            _allEventPaths = paths;
+            return _allEventPaths;
+        }
+    }
+
+    /// <summary>
+    ///     Enumerates all unique event GUIDs across loaded banks. Cached for performance.
+    /// </summary>
+    public IReadOnlyList<Fmod.Guid> GetAllGuids()
+    {
+        lock (_lock)
+        {
+            if (_allEventGuids != null)
+                return _allEventGuids;
+        }
+
+        var events = GetAll();
+        var guids = new List<Fmod.Guid>(events.Count);
+        foreach (var ev in events)
+            try
+            {
+                guids.Add(ev.Id);
+            }
+            catch (FmodException)
+            {
+            }
+
+        lock (_lock)
+        {
+            _allEventGuids = guids;
+            return _allEventGuids;
+        }
+    }
+
+    /// <summary>
+    ///     Looks up the GUID for an event path using the loaded strings bank.
+    /// </summary>
+    public Fmod.Guid LookupId(string path)
+    {
+        var studio = Studio;
+        if (studio == null || studio.IsDisposed || string.IsNullOrEmpty(path)) return default;
+        try
+        {
+            return studio.LookupId(path);
+        }
+        catch (FmodException)
+        {
+            return default;
+        }
+    }
+
+    /// <summary>
+    ///     Looks up the event path for a GUID using the loaded strings bank.
+    /// </summary>
+    public string LookupPath(Fmod.Guid guid)
+    {
+        var studio = Studio;
+        if (studio == null || studio.IsDisposed) return string.Empty;
+        try
+        {
+            return studio.LookupPath(guid);
+        }
+        catch (FmodException)
+        {
+            return string.Empty;
+        }
+    }
+
+    public Fmod.Result GetEventDescription(string eventPath, out FmodEventDescription? desc)
+    {
+        desc = null;
         var studio = Studio;
         if (studio == null || studio.IsDisposed || string.IsNullOrEmpty(eventPath))
-            return Interop_Fmod.Result.ErrInvalidParam;
+            return Fmod.Result.ErrInvalidParam;
+
+        if (Fmod.Guid.TryParse(eventPath, out var parsedGuid))
+            return GetEventDescription(parsedGuid, out desc);
 
         lock (_lock)
         {
@@ -54,25 +269,28 @@ public sealed class FmodEventCache
                     var guid = desc.Id;
                     _eventGuidDescCache[guid] = desc;
                 }
-                catch (FmodException) { }
+                catch (FmodException)
+                {
+                }
             }
+
             return Fmod.Result.Ok;
         }
         catch (FmodException ex)
         {
-            desc = null!;
+            desc = null;
             return ex.Result;
         }
-        catch (System.Exception)
+        catch (Exception)
         {
-            desc = null!;
+            desc = null;
             return Fmod.Result.ErrEventNotFound;
         }
     }
 
-    public Interop_Fmod.Result GetEventDescription(Interop_Fmod.Guid eventGuid, out FmodEventDescription desc)
+    public Fmod.Result GetEventDescription(Fmod.Guid eventGuid, out FmodEventDescription? desc)
     {
-        desc = null!;
+        desc = null;
         var studio = Studio;
         if (studio == null || studio.IsDisposed)
             return Fmod.Result.ErrInvalidParam;
@@ -98,73 +316,64 @@ public sealed class FmodEventCache
                     if (!string.IsNullOrEmpty(path))
                         _eventDescCache[path] = desc;
                 }
-                catch (FmodException) { }
+                catch (FmodException)
+                {
+                }
             }
+
             return Fmod.Result.Ok;
         }
         catch (FmodException ex)
         {
-            desc = null!;
+            desc = null;
             return ex.Result;
         }
-        catch (System.Exception)
+        catch (Exception)
         {
-            desc = null!;
+            desc = null;
             return Fmod.Result.ErrEventNotFound;
         }
     }
 
-    public Interop_Fmod.Result GetEventDescription(FmodEventReference? eventRef, out FmodEventDescription desc)
+    public Fmod.Result GetEventDescription(FmodEventReference? eventRef, out FmodEventDescription? desc)
     {
-        desc = null!;
+        desc = null;
         if (eventRef == null || eventRef.IsNull) return Fmod.Result.ErrInvalidParam;
 
-        if (FmodGodotExtensions.TryParse(eventRef.Guid, out var guid))
+        if (Fmod.Guid.TryParse(eventRef.Guid, out var guid))
         {
             var res = GetEventDescription(guid, out desc);
             if (res == Fmod.Result.Ok && desc != null)
                 return res;
         }
 
-        if (!string.IsNullOrEmpty(eventRef.Path))
-        {
-            return GetEventDescription(eventRef.Path, out desc);
-        }
-
-        return Fmod.Result.ErrEventNotFound;
+        return !string.IsNullOrEmpty(eventRef.Path)
+            ? GetEventDescription(eventRef.Path, out desc)
+            : Fmod.Result.ErrEventNotFound;
     }
 
     /// <summary>
-    /// Retrieves an <see cref="FmodEventDescription"/> by event path, or null if not found.
+    ///     Retrieves an <see cref="FmodEventDescription" /> by event path or GUID string, or null if not found.
     /// </summary>
-    public FmodEventDescription? GetEventDescription(string eventPath)
+    public FmodEventDescription? Get(string pathOrGuid)
     {
-        GetEventDescription(eventPath, out var desc);
+        GetEventDescription(pathOrGuid, out var desc);
         return desc;
     }
 
     /// <summary>
-    /// Retrieves an <see cref="FmodEventDescription"/> by GUID, or null if not found.
+    ///     Retrieves an <see cref="FmodEventDescription" /> by Fmod.Guid, or null if not found.
     /// </summary>
-    public FmodEventDescription? GetEventDescription(Interop_Fmod.Guid eventGuid)
+    public FmodEventDescription? Get(Fmod.Guid eventGuid)
     {
         GetEventDescription(eventGuid, out var desc);
         return desc;
     }
 
     /// <summary>
-    /// Retrieves an <see cref="FmodEventDescription"/> by System.Guid, or null if not found.
+    ///     Retrieves an <see cref="FmodEventDescription" /> using an <see cref="FmodEventReference" />, or null if not found.
     /// </summary>
-    public FmodEventDescription? GetEventDescription(System.Guid eventGuid) =>
-        GetEventDescription(eventGuid.ToFmodGuid());
-
-    public Fmod.Result GetEventDescription(System.Guid eventGuid, out FmodEventDescription desc) =>
-        GetEventDescription(eventGuid.ToFmodGuid(), out desc);
-
-    /// <summary>
-    /// Retrieves an <see cref="FmodEventDescription"/> using an <see cref="FmodEventReference"/>, or null if not found.
-    /// </summary>
-    public FmodEventDescription? GetEventDescription(FmodEventReference? eventRef)
+    public FmodEventDescription? Get(FmodEventReference? eventRef)
     {
         if (eventRef == null) return null;
         GetEventDescription(eventRef, out var desc);
@@ -172,52 +381,87 @@ public sealed class FmodEventCache
     }
 
     /// <summary>
-    /// Indexer to retrieve an <see cref="FmodEventDescription"/> by event path.
+    ///     Retrieves an <see cref="FmodEventDescription" /> by event path or GUID string, or null if not found.
     /// </summary>
-    public FmodEventDescription? this[string eventPath] => GetEventDescription(eventPath);
-
-    /// <summary>
-    /// Indexer to retrieve an <see cref="FmodEventDescription"/> by GUID.
-    /// </summary>
-    public FmodEventDescription? this[Interop_Fmod.Guid eventGuid] => GetEventDescription(eventGuid);
-
-    /// <summary>
-    /// Indexer to retrieve an <see cref="FmodEventDescription"/> by System.Guid.
-    /// </summary>
-    public FmodEventDescription? this[System.Guid eventGuid] => GetEventDescription(eventGuid.ToFmodGuid());
-
-    /// <summary>
-    /// Indexer to retrieve an <see cref="FmodEventDescription"/> using an <see cref="FmodEventReference"/>.
-    /// </summary>
-    public FmodEventDescription? this[FmodEventReference eventRef] => GetEventDescription(eventRef);
-
-    public bool TryGetEventDescription(string eventPath, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out FmodEventDescription? desc)
+    public FmodEventDescription? GetEventDescription(string eventPath)
     {
-        var res = GetEventDescription(eventPath, out var d);
-        desc = d;
+        return Get(eventPath);
+    }
+
+    /// <summary>
+    ///     Retrieves an <see cref="FmodEventDescription" /> by GUID, or null if not found.
+    /// </summary>
+    public FmodEventDescription? GetEventDescription(Fmod.Guid eventGuid)
+    {
+        return Get(eventGuid);
+    }
+
+    /// <summary>
+    ///     Retrieves an <see cref="FmodEventDescription" /> by System.Guid, or null if not found.
+    /// </summary>
+    public FmodEventDescription? GetEventDescription(Guid eventGuid)
+    {
+        return Get(eventGuid.ToFmodGuid());
+    }
+
+    public Fmod.Result GetEventDescription(Guid eventGuid, out FmodEventDescription? desc)
+    {
+        return GetEventDescription(eventGuid.ToFmodGuid(), out desc);
+    }
+
+    /// <summary>
+    ///     Retrieves an <see cref="FmodEventDescription" /> using an <see cref="FmodEventReference" />, or null if not found.
+    /// </summary>
+    public FmodEventDescription? GetEventDescription(FmodEventReference? eventRef)
+    {
+        return Get(eventRef);
+    }
+
+    public bool TryGet(string eventPath, [NotNullWhen(true)] out FmodEventDescription? desc)
+    {
+        var res = GetEventDescription(eventPath, out desc);
         return res == Fmod.Result.Ok && desc != null;
     }
 
-    public bool TryGetEventDescription(Fmod.Guid eventGuid, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out FmodEventDescription? desc)
+    public bool TryGet(Fmod.Guid eventGuid, [NotNullWhen(true)] out FmodEventDescription? desc)
     {
-        var res = GetEventDescription(eventGuid, out var d);
-        desc = d;
+        var res = GetEventDescription(eventGuid, out desc);
         return res == Fmod.Result.Ok && desc != null;
     }
 
-    public bool TryGetEventDescription(System.Guid eventGuid, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out FmodEventDescription? desc)
+    public bool TryGet(Guid eventGuid, [NotNullWhen(true)] out FmodEventDescription? desc)
     {
-        return TryGetEventDescription(eventGuid.ToFmodGuid(), out desc);
+        return TryGet(eventGuid.ToFmodGuid(), out desc);
     }
 
-    public bool TryGetEventDescription(FmodEventReference? eventRef, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out FmodEventDescription? desc)
+    public bool TryGet(FmodEventReference? eventRef, [NotNullWhen(true)] out FmodEventDescription? desc)
     {
-        var res = GetEventDescription(eventRef, out var d);
-        desc = d;
+        var res = GetEventDescription(eventRef, out desc);
         return res == Fmod.Result.Ok && desc != null;
     }
 
-    public Interop_Fmod.Result GetParameterId(FmodEventDescription desc, string paramName, out Interop_Fmod.Studio.ParameterId paramId)
+    public bool TryGetEventDescription(string eventPath, [NotNullWhen(true)] out FmodEventDescription? desc)
+    {
+        return TryGet(eventPath, out desc);
+    }
+
+    public bool TryGetEventDescription(Fmod.Guid eventGuid, [NotNullWhen(true)] out FmodEventDescription? desc)
+    {
+        return TryGet(eventGuid, out desc);
+    }
+
+    public bool TryGetEventDescription(Guid eventGuid, [NotNullWhen(true)] out FmodEventDescription? desc)
+    {
+        return TryGet(eventGuid.ToFmodGuid(), out desc);
+    }
+
+    public bool TryGetEventDescription(FmodEventReference? eventRef,
+        [NotNullWhen(true)] out FmodEventDescription? desc)
+    {
+        return TryGet(eventRef, out desc);
+    }
+
+    public Fmod.Result GetParameterId(FmodEventDescription? desc, string paramName, out Fmod.Studio.ParameterId paramId)
     {
         if (desc == null)
         {
@@ -225,7 +469,7 @@ public sealed class FmodEventCache
             return Fmod.Result.ErrInvalidParam;
         }
 
-        Interop_Fmod.Guid eventId = default;
+        Fmod.Guid eventId = default;
         try
         {
             eventId = desc.Id;
@@ -238,10 +482,7 @@ public sealed class FmodEventCache
         var key = (eventId, paramName);
         lock (_lock)
         {
-            if (_paramIdCache.TryGetValue(key, out paramId))
-            {
-                return Fmod.Result.Ok;
-            }
+            if (_paramIdCache.TryGetValue(key, out paramId)) return Fmod.Result.Ok;
         }
 
         try
@@ -252,6 +493,7 @@ public sealed class FmodEventCache
             {
                 _paramIdCache[key] = paramId;
             }
+
             return Fmod.Result.Ok;
         }
         catch (FmodException ex)
@@ -266,19 +508,10 @@ public sealed class FmodEventCache
         }
     }
 
-    public Interop_Fmod.Result GetParameterId(FmodEventDescription desc, string eventPath, string paramName, out Interop_Fmod.Studio.ParameterId paramId)
+    public Fmod.Result GetParameterId(FmodEventDescription? desc, string eventPath, string paramName,
+        out Fmod.Studio.ParameterId paramId)
     {
         return GetParameterId(desc, paramName, out paramId);
-    }
-
-    internal int CachedEventCount
-    {
-        get { lock (_lock) return _eventDescCache.Count; }
-    }
-
-    internal int CachedParameterCount
-    {
-        get { lock (_lock) return _paramIdCache.Count; }
     }
 
     internal void Clear()
@@ -288,6 +521,9 @@ public sealed class FmodEventCache
             _eventDescCache.Clear();
             _eventGuidDescCache.Clear();
             _paramIdCache.Clear();
+            _allEvents = null;
+            _allEventPaths = null;
+            _allEventGuids = null;
         }
     }
 }

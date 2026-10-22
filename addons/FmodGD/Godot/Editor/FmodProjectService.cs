@@ -1,4 +1,3 @@
-#if TOOLS
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -8,7 +7,7 @@ using Addons.FmodGD.Studio;
 using Godot;
 
 // ReSharper disable once CheckNamespace
-namespace Addons.FmodGD.Editor;
+namespace Addons.FmodGD;
 
 /// <summary>
 ///     Immutable metadata snapshot for an FMOD Studio event description.
@@ -76,8 +75,6 @@ public static class FmodProjectService
     private static List<FmodParameterMetadata>? _cachedGlobalParams;
     private static List<FmodParameterMetadata>? _cachedProjectParams;
     private static Dictionary<string, string>? _eventToBankMap;
-    private static List<string>? _cachedBuses;
-    private static List<string>? _cachedVcas;
 
     static FmodProjectService()
     {
@@ -98,8 +95,6 @@ public static class FmodProjectService
             _cachedGlobalParams = null;
             _cachedProjectParams = null;
             _eventToBankMap = null;
-            _cachedBuses = null;
-            _cachedVcas = null;
         }
     }
 
@@ -226,91 +221,56 @@ public static class FmodProjectService
         if (FmodServer.Instance == null || !FmodServer.Instance.IsInitialized)
             return result;
 
-        var loadedBankDict = new Dictionary<string, (Fmod.Guid Guid, int EventCount)>(StringComparer.OrdinalIgnoreCase);
+        var seenNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         try
         {
-            var loadedBanks = FmodServer.Instance.FmodStudioSystem.GetBankList();
+            var loadedBanks = FmodServer.Banks.GetAll();
             foreach (var bank in loadedBanks)
             {
-                var count = 0;
-                var p = bank.Path;
-                var id = bank.Id;
+                string bankPath;
+                Fmod.Guid id;
                 try
                 {
-                    count = bank.EventList.Length;
+                    bankPath = bank.Path;
+                    id = bank.Id;
+                }
+                catch (FmodException)
+                {
+                    continue;
+                }
+
+                var name = CleanBankName(bankPath);
+                if (string.IsNullOrEmpty(name) || name.Contains(".strings", StringComparison.OrdinalIgnoreCase))
+                    continue;
+
+                if (!seenNames.Add(name))
+                    continue;
+
+                var formattedPath = "bank:/" + name;
+                var guidStr = id.ToFormattedString();
+                var eventCount = 0;
+                try
+                {
+                    eventCount = bank.EventList.Length;
                 }
                 catch (FmodException)
                 {
                 }
 
-                var name = CleanBankName(p);
-                if (!string.IsNullOrEmpty(name) && !name.Contains(".strings", StringComparison.OrdinalIgnoreCase))
-                    loadedBankDict[name] = (id, count);
+                long size = 0;
+                var relPath = bankPath;
+                if (!string.IsNullOrEmpty(bankPath) && Godot.FileAccess.FileExists(bankPath))
+                {
+                    using var f = Godot.FileAccess.Open(bankPath, Godot.FileAccess.ModeFlags.Read);
+                    if (f != null) size = (long)f.GetLength();
+                }
+
+                result.Add(new FmodBankInfo(name, formattedPath, guidStr, relPath, size, eventCount));
             }
         }
         catch (FmodException)
         {
-        }
-
-        var seenNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-
-        // 1. Scan BanksPath directory on disk
-        var banksDir = ProjectSettings.GlobalizePath(FmodServer.Instance.BanksPath);
-        if (Directory.Exists(banksDir))
-            foreach (var filePath in Directory.EnumerateFiles(banksDir, "*.bank"))
-            {
-                var fileName = Path.GetFileName(filePath);
-                if (fileName.Contains(".strings", StringComparison.OrdinalIgnoreCase))
-                    continue;
-
-                var bankName = Path.GetFileNameWithoutExtension(filePath);
-                if (!seenNames.Add(bankName))
-                    continue;
-
-                var bankPath = "bank:/" + bankName;
-                var fileInfo = new FileInfo(filePath);
-                var size = fileInfo.Length;
-
-                var guidStr = "";
-                var eventCount = 0;
-
-                if (loadedBankDict.TryGetValue(bankName, out var loadedInfo))
-                {
-                    guidStr = loadedInfo.Guid.ToFormattedString();
-                    eventCount = loadedInfo.EventCount;
-                }
-                else
-                {
-                    try
-                    {
-                        var id = FmodServer.Instance.FmodStudioSystem.LookupId(bankPath);
-                        guidStr = id.ToFormattedString();
-                    }
-                    catch (FmodException)
-                    {
-                    }
-                }
-
-                var relPath = filePath.StartsWith(ProjectSettings.GlobalizePath("res://"))
-                    ? "res://" + Path.GetRelativePath(ProjectSettings.GlobalizePath("res://"), filePath)
-                        .Replace('\\', '/')
-                    : filePath;
-
-                result.Add(new FmodBankInfo(bankName, bankPath, guidStr, relPath, size, eventCount));
-            }
-
-        // 2. Include any loaded banks that weren't found on disk in BanksPath
-        foreach (var (name, info) in loadedBankDict)
-        {
-            if (name.Contains(".strings", StringComparison.OrdinalIgnoreCase))
-                continue;
-
-            if (seenNames.Add(name))
-            {
-                var bankPath = "bank:/" + name;
-                result.Add(new FmodBankInfo(name, bankPath, info.Guid.ToFormattedString(), "", 0, info.EventCount));
-            }
         }
 
         result.Sort((a, b) => string.Compare(a.Name, b.Name, StringComparison.OrdinalIgnoreCase));
@@ -606,7 +566,7 @@ public static class FmodProjectService
 
         try
         {
-            var globalDescs = FmodServer.Parameters.GetAllDescriptions();
+            var globalDescs = FmodServer.Parameters.GetAll();
             foreach (var paramDesc in globalDescs)
             {
                 var labels = new List<string>();
@@ -737,7 +697,7 @@ public static class FmodProjectService
     /// </summary>
     public static List<string> GetAllBuses()
     {
-        return GetCachedBankPaths(ref _cachedBuses, b => b.BusList, x => x.Path);
+        return new List<string>(FmodServer.Buses.GetAllPaths());
     }
 
     /// <summary>
@@ -745,54 +705,6 @@ public static class FmodProjectService
     /// </summary>
     public static List<string> GetAllVcas()
     {
-        return GetCachedBankPaths(ref _cachedVcas, b => b.VcaList, x => x.Path);
-    }
-
-    private static List<string> GetCachedBankPaths<T>(ref List<string>? cache, Func<FmodBank, T[]> getItems,
-        Func<T, string> getPath)
-    {
-        lock (_cacheLock)
-        {
-            if (cache != null)
-                return new List<string>(cache);
-        }
-
-        var result = new List<string>();
-        if (FmodServer.Instance != null && FmodServer.Instance.IsInitialized)
-            try
-            {
-                var banks = FmodServer.Instance.FmodStudioSystem.GetBankList();
-                var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                foreach (var bank in banks)
-                    try
-                    {
-                        foreach (var item in getItems(bank))
-                            try
-                            {
-                                var path = getPath(item);
-                                if (!string.IsNullOrEmpty(path) && seen.Add(path))
-                                    result.Add(path);
-                            }
-                            catch (FmodException)
-                            {
-                            }
-                    }
-                    catch (FmodException)
-                    {
-                    }
-
-                result.Sort(StringComparer.OrdinalIgnoreCase);
-            }
-            catch (FmodException)
-            {
-            }
-
-        lock (_cacheLock)
-        {
-            cache = new List<string>(result);
-        }
-
-        return result;
+        return new List<string>(FmodServer.Buses.GetAllVcaPaths());
     }
 }
-#endif

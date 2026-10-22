@@ -1,8 +1,8 @@
 using System;
-using System.Globalization;
-using Godot;
+using System.Collections.Generic;
 using Addons.FmodGD.Studio;
 
+// ReSharper disable once CheckNamespace
 namespace Addons.FmodGD;
 
 using Interop_Fmod = Interop.Fmod;
@@ -124,7 +124,61 @@ public sealed class FmodParameterManager
 
     public float Get(ulong id) => Get(id.ToFmodParameterId());
 
-    public FmodParameterDescription[] GetAllDescriptions()
+    /// <summary>
+    /// Checks if a global parameter exists by name or hex ID.
+    /// </summary>
+    public bool Has(string nameOrId) => GetDescription(nameOrId) != null;
+
+    /// <summary>
+    /// Checks if a global parameter exists by ParameterId.
+    /// </summary>
+    public bool Has(Interop_Fmod.Studio.ParameterId id) => GetDescription(id) != null;
+
+    /// <summary>
+    /// Retrieves the description for a global parameter by name or hex ID.
+    /// </summary>
+    public FmodParameterDescription? GetDescription(string nameOrId)
+    {
+        var studio = Studio;
+        if (studio == null || studio.IsDisposed || string.IsNullOrEmpty(nameOrId)) return null;
+
+        if (FmodGodotExtensions.TryParseParameterId(nameOrId, out var fmodId))
+            return GetDescription(fmodId);
+
+        try
+        {
+            var raw = studio.GetParameterDescriptionByName(nameOrId);
+            return new FmodParameterDescription(raw);
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Retrieves the description for a global parameter by ParameterId.
+    /// </summary>
+    public FmodParameterDescription? GetDescription(Interop_Fmod.Studio.ParameterId id)
+    {
+        var studio = Studio;
+        if (studio == null || studio.IsDisposed) return null;
+
+        try
+        {
+            var raw = studio.GetParameterDescriptionById(id);
+            return new FmodParameterDescription(raw);
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Enumerates all global parameter descriptions.
+    /// </summary>
+    public IReadOnlyList<FmodParameterDescription> GetAll()
     {
         var studio = Studio;
         if (studio == null || studio.IsDisposed) return Array.Empty<FmodParameterDescription>();
