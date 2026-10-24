@@ -1,4 +1,5 @@
 #if TOOLS
+using System;
 using System.Runtime.Loader;
 using Addons.FmodGD.Editor;
 using Godot;
@@ -14,21 +15,31 @@ public partial class FmodPlugin : EditorPlugin
     private FmodBankWatcher? _bankWatcher;
     private FmodEventEmitter3DGizmoPlugin? _emitter3DGizmoPlugin;
     private FmodProjectExplorer? _explorerWindow;
-    private FmodExportPlugin _exportPlugin = new();
+    private FmodExportPlugin? _exportPlugin;
     private FmodInspectorPlugin? _inspectorPlugin;
     private FmodListener3DGizmoPlugin? _listener3DGizmoPlugin;
     private Button? _toolbarButton;
+    private bool _isTornDown;
 
     public override void _EnterTree()
     {
+        _isTornDown = false;
+
         var alc = AssemblyLoadContext.GetLoadContext(typeof(FmodPlugin).Assembly);
-        if (alc is { IsCollectible: true }) alc.Unloading += OnAssemblyUnloading;
+        if (alc is { IsCollectible: true })
+        {
+            alc.Unloading -= OnAssemblyUnloading;
+            alc.Unloading += OnAssemblyUnloading;
+        }
 
         // Make sure the FMOD native library resolver is registered.
         FmodNativeLibraryResolver.EnsureRegistered();
 
-        AddAutoloadSingleton("FmodGD", "res://addons/FmodGD/Godot/Server/FmodServer.cs");
+        // Autoload singleton registration: only add if not already registered in ProjectSettings
+        if (!ProjectSettings.HasSetting("autoload/FmodGD")) 
+            AddAutoloadSingleton("FmodGD", "res://addons/FmodGD/Godot/Server/FmodServer.cs");
 
+        _exportPlugin = new FmodExportPlugin();
         AddExportPlugin(_exportPlugin);
 
         // The configuration of the FmodServer class should all be in the project settings with this:
@@ -100,12 +111,17 @@ public partial class FmodPlugin : EditorPlugin
         _bankWatcher = new FmodBankWatcher();
         _bankWatcher.Start();
 
-        // Register Tools menu item
-        AddToolMenuItem("FMOD: Refresh Banks", Callable.From(() =>
+        // Register Tools menu item (use named Callable method, avoiding ManagedCallableCustom delegate handles)
+        try
         {
-            FmodServer.Instance?.RefreshBanks();
-            FmodDiagnostics.Log("Manual bank refresh triggered via Tools menu.");
-        }));
+            RemoveToolMenuItem("FMOD: Refresh Banks");
+        }
+        catch
+        {
+            // ignored
+        }
+
+        AddToolMenuItem("FMOD: Refresh Banks", new Callable(this, MethodName.OnRefreshBanksMenuPressed));
 
         // Register Inspector Plugin
         _inspectorPlugin = new FmodInspectorPlugin();
@@ -121,98 +137,217 @@ public partial class FmodPlugin : EditorPlugin
             SizeFlagsHorizontal = Control.SizeFlags.ShrinkCenter,
             SizeFlagsVertical = Control.SizeFlags.ShrinkCenter
         };
-        _toolbarButton.Pressed += OnToolbarButtonPressed;
+        _toolbarButton.Connect(Button.SignalName.Pressed, new Callable(this, MethodName.OnToolbarButtonPressed));
         AddControlToContainer(CustomControlContainer.Toolbar, _toolbarButton);
+    }
+
+    public override void _EnablePlugin()
+    {
+        if (!ProjectSettings.HasSetting("autoload/FmodGD")) 
+            AddAutoloadSingleton("FmodGD", "res://addons/FmodGD/Godot/Server/FmodServer.cs");
+    }
+
+    public override void _DisablePlugin()
+    {
+        if (ProjectSettings.HasSetting("autoload/FmodGD")) 
+            RemoveAutoloadSingleton("FmodGD");
     }
 
     private void OnAssemblyUnloading(AssemblyLoadContext alc)
     {
-        Teardown(isUnloading: true);
+        try
+        {
+            Teardown();
+        }
+        catch (Exception ex)
+        {
+            GD.PushWarning($"[FmodGD] Exception during assembly unloading: {ex}");
+        }
     }
 
     public override void _ExitTree()
     {
-        Teardown(isUnloading: false);
+        Teardown();
     }
 
-    private void Teardown(bool isUnloading)
+    protected override void Dispose(bool disposing)
     {
+        if (disposing) Teardown();
+        base.Dispose(disposing);
+    }
+
+    private void Teardown()
+    {
+        if (_isTornDown) return;
+        _isTornDown = true;
+
         var alc = AssemblyLoadContext.GetLoadContext(typeof(FmodPlugin).Assembly);
-        if (alc != null)
-        {
-            alc.Unloading -= OnAssemblyUnloading;
-        }
+        if (alc != null) alc.Unloading -= OnAssemblyUnloading;
 
-        RemoveToolMenuItem("FMOD: Refresh Banks");
-
-        if (_inspectorPlugin != null)
-        {
-            RemoveInspectorPlugin(_inspectorPlugin);
-            _inspectorPlugin = null;
-        }
-
-        if (_emitter3DGizmoPlugin != null)
-        {
-            RemoveNode3DGizmoPlugin(_emitter3DGizmoPlugin);
-            _emitter3DGizmoPlugin = null;
-        }
-
-        if (_listener3DGizmoPlugin != null)
-        {
-            RemoveNode3DGizmoPlugin(_listener3DGizmoPlugin);
-            _listener3DGizmoPlugin = null;
-        }
-
+        // 1. Pure C# background watcher thread cleanup
         if (_bankWatcher != null)
         {
-            _bankWatcher.Stop();
-            _bankWatcher.Dispose();
+            try
+            {
+                _bankWatcher.Stop();
+                _bankWatcher.Dispose();
+            }
+            catch (Exception ex)
+            {
+                GD.PushWarning($"[FmodGD] Error stopping bank watcher: {ex.Message}");
+            }
             _bankWatcher = null;
         }
 
-        if (!isUnloading)
+        // 2. Explorer window cleanup
+        if (_explorerWindow != null)
         {
-            RemoveAutoloadSingleton("FmodGD");
+            try
+            {
+                if (IsInstanceValid(_explorerWindow)) _explorerWindow.QueueFree();
+            }
+            catch { /* ignored */ }
+            _explorerWindow = null;
         }
 
-        FmodServer.Shutdown();
-
-        RemoveExportPlugin(_exportPlugin);
-
+        // 3. Toolbar button cleanup
         if (_toolbarButton != null)
         {
-            _toolbarButton.Pressed -= OnToolbarButtonPressed;
-            RemoveControlFromContainer(CustomControlContainer.Toolbar, _toolbarButton);
-            _toolbarButton.QueueFree();
+            try
+            {
+                if (IsInstanceValid(_toolbarButton))
+                {
+                    if (_toolbarButton.IsConnected(Button.SignalName.Pressed, new Callable(this, MethodName.OnToolbarButtonPressed)))
+                        _toolbarButton.Disconnect(Button.SignalName.Pressed, new Callable(this, MethodName.OnToolbarButtonPressed));
+
+                    if (IsInstanceValid(this))
+                        RemoveControlFromContainer(CustomControlContainer.Toolbar, _toolbarButton);
+                    else
+                        _toolbarButton.GetParent()?.RemoveChild(_toolbarButton);
+
+                    _toolbarButton.QueueFree();
+                }
+            }
+            catch (ObjectDisposedException) { }
+            catch (Exception ex)
+            {
+                GD.PushWarning($"[FmodGD] Error removing toolbar button: {ex.Message}");
+            }
             _toolbarButton = null;
         }
 
-        if (_explorerWindow != null)
+        // 4. Godot EditorPlugin registrations (must be guarded by IsInstanceValid(this))
+        if (IsInstanceValid(this))
         {
-            _explorerWindow.QueueFree();
-            _explorerWindow = null;
+            try
+            {
+                RemoveToolMenuItem("FMOD: Refresh Banks");
+            }
+            catch (ObjectDisposedException) { }
+            catch (Exception ex)
+            {
+                GD.PushWarning($"[FmodGD] Error removing tool menu item: {ex.Message}");
+            }
+
+            if (_inspectorPlugin != null)
+            {
+                try
+                {
+                    if (IsInstanceValid(_inspectorPlugin)) RemoveInspectorPlugin(_inspectorPlugin);
+                }
+                catch (ObjectDisposedException) { }
+                catch (Exception ex)
+                {
+                    GD.PushWarning($"[FmodGD] Error removing inspector plugin: {ex.Message}");
+                }
+                _inspectorPlugin = null;
+            }
+
+            if (_emitter3DGizmoPlugin != null)
+            {
+                try
+                {
+                    if (IsInstanceValid(_emitter3DGizmoPlugin)) RemoveNode3DGizmoPlugin(_emitter3DGizmoPlugin);
+                }
+                catch (ObjectDisposedException) { }
+                catch (Exception ex)
+                {
+                    GD.PushWarning($"[FmodGD] Error removing emitter gizmo plugin: {ex.Message}");
+                }
+                _emitter3DGizmoPlugin = null;
+            }
+
+            if (_listener3DGizmoPlugin != null)
+            {
+                try
+                {
+                    if (IsInstanceValid(_listener3DGizmoPlugin)) RemoveNode3DGizmoPlugin(_listener3DGizmoPlugin);
+                }
+                catch (ObjectDisposedException) { }
+                catch (Exception ex)
+                {
+                    GD.PushWarning($"[FmodGD] Error removing listener gizmo plugin: {ex.Message}");
+                }
+                _listener3DGizmoPlugin = null;
+            }
+
+            if (_exportPlugin != null)
+            {
+                try
+                {
+                    if (IsInstanceValid(_exportPlugin)) RemoveExportPlugin(_exportPlugin);
+                }
+                catch (ObjectDisposedException) { }
+                catch (Exception ex)
+                {
+                    GD.PushWarning($"[FmodGD] Error removing export plugin: {ex.Message}");
+                }
+                _exportPlugin = null;
+            }
+        }
+        else
+        {
+            _inspectorPlugin = null;
+            _emitter3DGizmoPlugin = null;
+            _listener3DGizmoPlugin = null;
+            _exportPlugin = null;
+        }
+
+        // 5. Shutdown FmodServer unconditionally (drops performance monitors, frees node, closes FMOD)
+        try
+        {
+            FmodServer.Shutdown();
+        }
+        catch (Exception ex)
+        {
+            GD.PushWarning($"[FmodGD] Error shutting down FmodServer: {ex.Message}");
         }
     }
 
     public override void _Process(double delta)
     {
+        if (_isTornDown) return;
         _bankWatcher?.Update(delta);
         if (Engine.IsEditorHint() && FmodServer.HasInstance) FmodServer.Instance?.Update(delta);
     }
 
+    private void OnRefreshBanksMenuPressed()
+    {
+        FmodServer.Instance?.RefreshBanks();
+        FmodDiagnostics.Log("Manual bank refresh triggered via Tools menu.");
+    }
 
     private void OnToolbarButtonPressed()
     {
         // lazily create the project explorer window
-        if (_explorerWindow == null || !IsInstanceValid(_explorerWindow))
+        if (!IsInstanceValid(_explorerWindow))
         {
             _explorerWindow = new FmodProjectExplorer();
-            _explorerWindow.TreeExiting += () => _explorerWindow = null;
             var baseCtrl = EditorInterface.Singleton?.GetBaseControl();
             baseCtrl?.AddChild(_explorerWindow);
         }
 
-        _explorerWindow.PopupCentered();
+        _explorerWindow?.PopupCentered();
     }
 
     private static bool RegisterSetting(string name, Variant.Type type, Variant defaultValue,
