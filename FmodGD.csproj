@@ -19,6 +19,6 @@
         <Compile Remove="addons/FmodGD/Bin/**/*.cs" />
     </ItemGroup>
     <ItemGroup>
-      <Folder Include="addons\FmodGD\screenshots\" />
+      <Content Include="addons\FmodGD\screenshots\.gdignore" />
     </ItemGroup>
 </Project>
