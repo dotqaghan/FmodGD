@@ -1,6 +1,10 @@
+// File contains the static constructor for the Fmod class and also an IEquatable implementation for the Guid struct
+// cause I decided against putting it on a separate file.
+
 using System;
 using System.Runtime.CompilerServices;
 
+// ReSharper disable once CheckNamespace
 namespace Addons.FmodGD.Interop;
 
 public static partial class Fmod
@@ -10,7 +14,7 @@ public static partial class Fmod
         FmodNativeLibraryResolver.EnsureRegistered();
     }
 
-    public unsafe partial struct Guid : IEquatable<Guid>
+    public partial struct Guid : IEquatable<Guid>
     {
         public bool Equals(Guid other)
         {
@@ -28,6 +32,7 @@ public static partial class Fmod
         }
 
         public static bool operator ==(Guid left, Guid right) => left.Equals(right);
+        
         public static bool operator !=(Guid left, Guid right) => !left.Equals(right);
     }
 

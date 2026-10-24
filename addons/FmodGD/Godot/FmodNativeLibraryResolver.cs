@@ -12,10 +12,7 @@ using Godot;
 namespace Addons.FmodGD;
 
 /// <summary>
-///     Resolves FMOD native library imports to the correct platform binaries.
-///     Handles "fmod"/"fmodL" (core), "fmodstudio"/"fmodstudioL" (studio), and "fsbank"/"fsbankL".
-///     Uses AssemblyLoadContext.ResolvingUnmanagedDll (multicast event) exclusively,
-///     so it never conflicts with other addons or user code calling NativeLibrary.SetDllImportResolver.
+///     Resolves FMOD native library imports ("fmod", "fmodstudio") to the correct platform binaries.
 /// </summary>
 public static class FmodNativeLibraryResolver
 {
@@ -37,10 +34,9 @@ public static class FmodNativeLibraryResolver
             var alc = AssemblyLoadContext.GetLoadContext(assembly) ?? AssemblyLoadContext.Default;
             alc.ResolvingUnmanagedDll += OnResolvingUnmanagedDll;
             _registered = true;
-            FmodDiagnostics.Log($"[{nameof(FmodNativeLibraryResolver)}] Subscribed to AssemblyLoadContext.ResolvingUnmanagedDll.");
+            FmodDiagnostics.Log(
+                $"[{nameof(FmodNativeLibraryResolver)}] Subscribed to AssemblyLoadContext.ResolvingUnmanagedDll.");
 
-            // Proactively resolve and preload FMOD Core and Studio into process memory and cache.
-            // This guarantees consistent library handles across all P/Invokes, native loaders, and plugins.
             Resolve("fmod", assembly, null);
             Resolve("fmodstudio", assembly, null);
         }
@@ -48,23 +44,7 @@ public static class FmodNativeLibraryResolver
 
     private static IntPtr OnResolvingUnmanagedDll(Assembly assembly, string libraryName)
     {
-        return !IsFmodLibrary(libraryName)
-            ? IntPtr.Zero
-            : Resolve(libraryName, assembly, null);
-    }
-
-    private static bool IsFmodLibrary(string name)
-    {
-        var clean = Path.GetFileNameWithoutExtension(name);
-        if (clean.StartsWith("lib", StringComparison.OrdinalIgnoreCase))
-            clean = clean[3..];
-
-        return clean.Equals("fmod", StringComparison.OrdinalIgnoreCase)
-               || clean.Equals("fmodL", StringComparison.OrdinalIgnoreCase)
-               || clean.Equals("fmodstudio", StringComparison.OrdinalIgnoreCase)
-               || clean.Equals("fmodstudioL", StringComparison.OrdinalIgnoreCase)
-               || clean.Equals("fsbank", StringComparison.OrdinalIgnoreCase)
-               || clean.Equals("fsbankL", StringComparison.OrdinalIgnoreCase);
+        return Resolve(libraryName, assembly, null);
     }
 
     /// <summary>
@@ -73,287 +53,245 @@ public static class FmodNativeLibraryResolver
     /// </summary>
     public static IntPtr Resolve(string libraryName, Assembly assembly, DllImportSearchPath? searchPath)
     {
-        if (!IsFmodLibrary(libraryName))
-            return IntPtr.Zero;
+        if (!TryParseModule(libraryName, out var module)) return IntPtr.Zero;
 
-        if (_cache.TryGetValue(libraryName, out var cached) && cached != IntPtr.Zero)
-            return cached;
+        if (_cache.TryGetValue(module, out var handle)) return handle;
+
+        lock (_lock)
+        {
+            if (_cache.TryGetValue(module, out handle)) return handle;
+
+            // Studio depends on Core, so ensure Core is loaded into process memory first
+            if (module == "studio") Resolve("fmod", assembly, searchPath);
+
+            handle = DoLoad(module, assembly, searchPath);
+            if (handle != IntPtr.Zero) _cache[module] = handle;
+
+            return handle;
+        }
+    }
+
+    private static bool TryParseModule(string? libraryName, out string module)
+    {
+        module = "";
+        if (string.IsNullOrEmpty(libraryName)) return false;
 
         var clean = Path.GetFileNameWithoutExtension(libraryName);
-        if (clean.StartsWith("lib", StringComparison.OrdinalIgnoreCase))
-            clean = clean[3..];
+        if (clean.StartsWith("lib", StringComparison.OrdinalIgnoreCase)) clean = clean[3..];
 
-        var isCore = clean.Equals("fmod", StringComparison.OrdinalIgnoreCase) ||
-                     clean.Equals("fmodL", StringComparison.OrdinalIgnoreCase);
-        var isStudio = clean.Equals("fmodstudio", StringComparison.OrdinalIgnoreCase) ||
-                       clean.Equals("fmodstudioL", StringComparison.OrdinalIgnoreCase);
-        var isFsBank = clean.Equals("fsbank", StringComparison.OrdinalIgnoreCase) ||
-                       clean.Equals("fsbankL", StringComparison.OrdinalIgnoreCase);
+        if (clean.EndsWith('L') || clean.EndsWith('l')) clean = clean[..^1];
 
-        // Logging library setting
-        var useLVariant = OS.IsDebugBuild();
+        if (clean.Equals("fmod", StringComparison.OrdinalIgnoreCase))
+        {
+            module = "core";
+            return true;
+        }
+
+        if (clean.Equals("fmodstudio", StringComparison.OrdinalIgnoreCase))
+        {
+            module = "studio";
+            return true;
+        }
+
+        return false;
+    }
+
+    private static bool ShouldUseLoggingVariant()
+    {
         if (ProjectSettings.HasSetting("fmod/debug/use_logging_library"))
         {
             var mode = ProjectSettings.GetSetting("fmod/debug/use_logging_library").AsInt32();
-            if (mode == 1) useLVariant = true;
-            else if (mode == 2) useLVariant = false;
+            switch (mode)
+            {
+                case 1: return true;
+                case 2: return false;
+            }
         }
 
-        string targetLibName;
-        if (isCore)
-        {
-            targetLibName = useLVariant ? "fmodL" : "fmod";
-        }
-        else if (isStudio)
-        {
-            targetLibName = useLVariant ? "fmodstudioL" : "fmodstudio";
-
-            // Studio depends on Core, so ensure Core is loaded into the process memory first
-            var coreName = useLVariant ? "fmodL" : "fmod";
-            Resolve(coreName, assembly, searchPath);
-        }
-        else if (isFsBank)
-        {
-            targetLibName = useLVariant ? "fsbankL" : "fsbank";
-
-            // FsBank depends on Core
-            var coreName = useLVariant ? "fmodL" : "fmod";
-            Resolve(coreName, assembly, searchPath);
-        }
-        else
-        {
-            targetLibName = libraryName;
-        }
-
-        // Check cache again with targetLibName
-        if (_cache.TryGetValue(targetLibName, out cached) && cached != IntPtr.Zero)
-        {
-            _cache[libraryName] = cached;
-            return cached;
-        }
-
-        var handle = DoLoad(targetLibName, isCore, isStudio, isFsBank, assembly, searchPath);
-        if (handle == IntPtr.Zero) return handle;
-
-        var isL = targetLibName.EndsWith("L", StringComparison.OrdinalIgnoreCase);
-        var altName = isL ? targetLibName[..^1] : targetLibName + "L";
-
-        _cache[libraryName] = handle;
-        _cache[clean] = handle;
-        _cache[targetLibName] = handle;
-        _cache[altName] = handle;
-        _cache["lib" + targetLibName] = handle;
-        _cache["lib" + altName] = handle;
-
-        return handle;
+        return OS.IsDebugBuild();
     }
 
-    private static IntPtr DoLoad(string targetLibName, bool isCore, bool isStudio, bool isFsBank, Assembly assembly,
-        DllImportSearchPath? searchPath)
+    private static IntPtr DoLoad(string module, Assembly assembly, DllImportSearchPath? searchPath)
     {
-        var subdir = isCore ? "core" : isStudio ? "studio" : "fsbank";
-
         // Web / WebAssembly
         if (OperatingSystem.IsBrowser())
-        {
-            if (NativeLibrary.TryLoad("__Internal", assembly, searchPath, out var wasmHandle))
-                return wasmHandle;
-            return IntPtr.Zero;
-        }
+            return NativeLibrary.TryLoad("__Internal", assembly, searchPath, out var wasmHandle)
+                ? wasmHandle
+                : IntPtr.Zero;
+
+        var baseName = module == "studio" ? "fmodstudio" : "fmod";
+
+        var useL = ShouldUseLoggingVariant();
+        string[] namesToTry = useL ? [baseName + "L", baseName] : [baseName, baseName + "L"];
 
         // iOS / tvOS (Static linking or embedded frameworks)
         if (OperatingSystem.IsIOS() || OperatingSystem.IsTvOS())
         {
             if (NativeLibrary.TryLoad("__Internal", assembly, searchPath, out var iosHandle) ||
-                NativeLibrary.TryLoad(targetLibName, assembly, searchPath, out iosHandle))
+                NativeLibrary.TryLoad(namesToTry[0], assembly, searchPath, out iosHandle) ||
+                NativeLibrary.TryLoad(namesToTry[1], assembly, searchPath, out iosHandle))
             {
-                FmodDiagnostics.Log($"[{nameof(FmodNativeLibraryResolver)}] Loaded iOS native library handle via static process binding.");
+                FmodDiagnostics.Log(
+                    $"[{nameof(FmodNativeLibraryResolver)}] Loaded iOS native library handle via static process binding.");
                 return iosHandle;
             }
 
             FmodDiagnostics.LogError(
-                $"[{nameof(FmodNativeLibraryResolver)}] Failed to resolve native library handle on iOS for {targetLibName}.");
+                $"[{nameof(FmodNativeLibraryResolver)}] Failed to resolve native library handle on iOS for {baseName}.");
             return IntPtr.Zero;
         }
 
-        string[] osFolders;
-        string ext;
-        string prefix;
-        var isWindows = RuntimeInformation.IsOSPlatform(OSPlatform.Windows);
-        var isMac = RuntimeInformation.IsOSPlatform(OSPlatform.OSX);
-        var isLinux = RuntimeInformation.IsOSPlatform(OSPlatform.Linux);
-        var isAndroid = OperatingSystem.IsAndroid();
-
-        if (isAndroid)
-        {
-            osFolders = ["Android", "android"];
-            ext = ".so";
-            prefix = "lib";
-        }
-        else if (isWindows)
-        {
-            osFolders = ["Windows", "windows"];
-            ext = ".dll";
-            prefix = "";
-        }
-        else if (isLinux)
-        {
-            osFolders = ["Linux", "linux"];
-            ext = ".so";
-            prefix = "lib";
-        }
-        else if (isMac)
-        {
-            osFolders = ["Mac", "mac", "osx", "macos", "macOS"];
-            ext = ".dylib";
-            prefix = "lib";
-        }
-        else
+        if (!TryGetPlatformInfo(out var osDir, out var archDir, out var prefix, out var ext))
         {
             FmodDiagnostics.LogError(
-                $"[{nameof(FmodNativeLibraryResolver)}] Unsupported Operating System: {RuntimeInformation.OSDescription}");
+                $"[{nameof(FmodNativeLibraryResolver)}] Unsupported OS: {RuntimeInformation.OSDescription}");
             return IntPtr.Zero;
         }
 
-        string[] archFolders = RuntimeInformation.ProcessArchitecture switch
+        foreach (var name in namesToTry)
         {
-            Architecture.Arm64 => ["arm64-v8a", "arm64", "aarch64"],
-            Architecture.Arm => ["armeabi-v7a", "arm", "armv7", "arm32"],
-            Architecture.X64 => ["x86_64", "x64", "amd64"],
-            Architecture.X86 => ["x86", "x86_32", "i386"],
-            _ => ["x86_64", "arm64"]
-        };
+            var fileName = prefix + name + ext;
 
-        var isLTarget = targetLibName.EndsWith("L", StringComparison.OrdinalIgnoreCase);
-        var altLibName = isLTarget ? targetLibName[..^1] : targetLibName + "L";
+            // 1. Try disk candidates (Bin and exported paths)
+            foreach (var candidate in GetCandidatePaths(fileName, module, osDir, archDir))
+                if (File.Exists(candidate) && NativeLibrary.TryLoad(candidate, out var handle))
+                {
+                    FmodDiagnostics.Log(
+                        $"[{nameof(FmodNativeLibraryResolver)}] Loaded native library from: {candidate}");
+                    return handle;
+                }
 
-        var primaryFileName = prefix + targetLibName + ext;
-        var altFileName = prefix + altLibName + ext;
-
-        // 1. Try disk candidates for primary target (e.g. fmodL in debug)
-        var primaryCandidates = BuildDiskCandidates(primaryFileName, subdir, osFolders, archFolders, isMac);
-        foreach (var candidate in primaryCandidates)
-            if (File.Exists(candidate) && NativeLibrary.TryLoad(candidate, out var handle))
+            // 2. Try system dynamic loader fallback
+            if (NativeLibrary.TryLoad(fileName, assembly, searchPath, out var sysHandle) ||
+                NativeLibrary.TryLoad(name, assembly, searchPath, out sysHandle))
             {
-                FmodDiagnostics.Log($"[{nameof(FmodNativeLibraryResolver)}] Loaded native library from: {candidate}");
-                return handle;
+                FmodDiagnostics.Log(
+                    $"[{nameof(FmodNativeLibraryResolver)}] Loaded '{fileName}' via system dynamic loader.");
+                return sysHandle;
             }
-
-        // 2. Try disk candidates for alternate target (e.g. fmod release fallback if fmodL isn't found)
-        var altCandidates = BuildDiskCandidates(altFileName, subdir, osFolders, archFolders, isMac);
-        foreach (var candidate in altCandidates)
-            if (File.Exists(candidate) && NativeLibrary.TryLoad(candidate, out var handle))
-            {
-                FmodDiagnostics.Log($"[{nameof(FmodNativeLibraryResolver)}] Loaded alternative native library from: {candidate}");
-                return handle;
-            }
-
-        // 3. System Dynamic Linker Fallback for primary target
-        if (NativeLibrary.TryLoad(primaryFileName, assembly, searchPath, out var sysHandle))
-        {
-            FmodDiagnostics.Log($"[{nameof(FmodNativeLibraryResolver)}] Loaded '{primaryFileName}' via system dynamic loader.");
-            return sysHandle;
         }
 
-        if (NativeLibrary.TryLoad(targetLibName, assembly, searchPath, out sysHandle))
-        {
-            FmodDiagnostics.Log(
-                $"[{nameof(FmodNativeLibraryResolver)}] Loaded '{targetLibName}' via direct library name fallback.");
-            return sysHandle;
-        }
-
-        // 4. System Dynamic Linker Fallback for alternate target
-        if (NativeLibrary.TryLoad(altFileName, assembly, searchPath, out sysHandle))
-        {
-            FmodDiagnostics.Log(
-                $"[{nameof(FmodNativeLibraryResolver)}] Loaded alternative '{altFileName}' via system dynamic loader.");
-            return sysHandle;
-        }
-
-        if (NativeLibrary.TryLoad(altLibName, assembly, searchPath, out sysHandle))
-        {
-            FmodDiagnostics.Log(
-                $"[{nameof(FmodNativeLibraryResolver)}] Loaded alternative '{altLibName}' via direct library name fallback.");
-            return sysHandle;
-        }
-
-        FmodDiagnostics.LogError(
-            $"[{nameof(FmodNativeLibraryResolver)}] Native library not found for: {primaryFileName} or {altFileName}");
+        FmodDiagnostics.LogError($"[{nameof(FmodNativeLibraryResolver)}] Native library not found for: {baseName}");
         return IntPtr.Zero;
     }
 
-    private static List<string> BuildDiskCandidates(string fileName, string subdir, string[] osFolders,
-        string[] archFolders, bool isMac)
+    private static bool TryGetPlatformInfo(out string osDir, out string archDir, out string prefix, out string ext)
     {
-        var candidates = new List<string>();
+        prefix = "lib";
 
-        // 1. Bin folder search in res://addons/FmodGD/Bin (for Editor & dev mode)
+        if (OperatingSystem.IsWindows())
+        {
+            osDir = "Windows";
+            prefix = "";
+            ext = ".dll";
+            archDir = RuntimeInformation.ProcessArchitecture switch
+            {
+                Architecture.X64 => "x64",
+                Architecture.Arm64 => "arm64",
+                Architecture.X86 => "x86",
+                _ => "x64"
+            };
+            return true;
+        }
+
+        if (OperatingSystem.IsLinux())
+        {
+            osDir = "Linux";
+            ext = ".so";
+            archDir = RuntimeInformation.ProcessArchitecture switch
+            {
+                Architecture.X64 => "x86_64",
+                Architecture.Arm64 => "arm64",
+                Architecture.Arm => "arm",
+                Architecture.X86 => "x86",
+                _ => "x86_64"
+            };
+            return true;
+        }
+
+        if (OperatingSystem.IsMacOS())
+        {
+            osDir = "Mac";
+            ext = ".dylib";
+            archDir = ""; // macOS uses universal binaries
+            return true;
+        }
+
+        if (OperatingSystem.IsAndroid())
+        {
+            osDir = "Android";
+            ext = ".so";
+            archDir = RuntimeInformation.ProcessArchitecture switch
+            {
+                Architecture.Arm64 => "arm64-v8a",
+                Architecture.Arm => "armeabi-v7a",
+                Architecture.X64 => "x86_64",
+                Architecture.X86 => "x86",
+                _ => "arm64-v8a"
+            };
+            return true;
+        }
+
+        osDir = archDir = ext = "";
+        return false;
+    }
+
+    private static IEnumerable<string> GetCandidatePaths(string fileName, string module, string osDir, string archDir)
+    {
+        // The Bin folder if it exists (for running in the editor / non exported builds)
         var basePath = ProjectSettings.GlobalizePath("res://addons/FmodGD/Bin");
         if (!string.IsNullOrEmpty(basePath) && Directory.Exists(basePath))
-            foreach (var osFolder in osFolders)
-            {
-                // macOS Universal / fat binaries (often placed directly without arch subfolder)
-                if (isMac)
-                {
-                    candidates.Add(Path.Combine(basePath, osFolder, "api", subdir, "lib", fileName));
-                    candidates.Add(Path.Combine(basePath, osFolder, subdir, "lib", fileName));
-                    candidates.Add(Path.Combine(basePath, osFolder, subdir, fileName));
-                    candidates.Add(Path.Combine(basePath, osFolder, "lib", fileName));
-                    candidates.Add(Path.Combine(basePath, osFolder, fileName));
-                }
+        {
+            // Bin/{OS}/api/{subdir}/lib/{arch}/{filename}
+            if (!string.IsNullOrEmpty(archDir))
+                yield return Path.Combine(basePath, osDir, "api", module, "lib", archDir, fileName);
+            else
+                yield return Path.Combine(basePath, osDir, "api", module, "lib", fileName);
 
-                foreach (var archFolder in archFolders)
-                {
-                    // Official FMOD SDK Windows/Linux layout: Bin/{OS}/api/{subdir}/lib/{arch}/{filename}
-                    candidates.Add(Path.Combine(basePath, osFolder, "api", subdir, "lib", archFolder, fileName));
-                    // Legacy layout: Bin/{OS}/{subdir}/lib/{arch}/{filename}
-                    candidates.Add(Path.Combine(basePath, osFolder, subdir, "lib", archFolder, fileName));
-                    // Direct layout: Bin/{OS}/{subdir}/{arch}/{filename}
-                    candidates.Add(Path.Combine(basePath, osFolder, subdir, archFolder, fileName));
-                    // Unified layout: Bin/{OS}/{arch}/{filename}
-                    candidates.Add(Path.Combine(basePath, osFolder, archFolder, fileName));
-                    // Deep legacy layout: Bin/{subdir}/{osFolder}/{arch}/{filename}
-                    candidates.Add(Path.Combine(basePath, subdir, osFolder, archFolder, fileName));
-                }
-            }
+            // Flat fallbacks within Bin
+            if (!string.IsNullOrEmpty(archDir)) yield return Path.Combine(basePath, osDir, archDir, fileName);
+            yield return Path.Combine(basePath, osDir, fileName);
+        }
 
-        // 2. Executable Directory (exported Linux & Windows desktop builds)
+        // The executable directory (for exported builds)
+        string? exeDir = null;
         try
         {
             var exePath = OS.GetExecutablePath();
-            if (!string.IsNullOrEmpty(exePath))
-            {
-                var exeDir = exePath.GetBaseDir();
-                if (!string.IsNullOrEmpty(exeDir))
-                {
-                    candidates.Add(Path.Combine(exeDir, fileName));
-
-                    // macOS App Bundle: Contents/Frameworks and Contents/PlugIns
-                    if (isMac)
-                    {
-                        candidates.Add(Path.GetFullPath(Path.Combine(exeDir, "..", "Frameworks", fileName)));
-                        candidates.Add(Path.GetFullPath(Path.Combine(exeDir, "..", "PlugIns", fileName)));
-                    }
-                }
-            }
+            if (!string.IsNullOrEmpty(exePath)) exeDir = exePath.GetBaseDir();
         }
         catch
         {
+            // ignored
+        }
+
+        if (!string.IsNullOrEmpty(exeDir))
+        {
+            yield return Path.Combine(exeDir, fileName);
+
+            // macOS specific: Contents/Frameworks and Contents/PlugIns
+            if (OperatingSystem.IsMacOS())
+            {
+                yield return Path.GetFullPath(Path.Combine(exeDir, "..", "Frameworks", fileName));
+                yield return Path.GetFullPath(Path.Combine(exeDir, "..", "PlugIns", fileName));
+            }
         }
 
         // 3. AppContext Base Directory & Parent
-        if (!string.IsNullOrEmpty(AppContext.BaseDirectory))
+        if (!string.IsNullOrEmpty(AppContext.BaseDirectory) && AppContext.BaseDirectory != exeDir)
         {
-            candidates.Add(Path.Combine(AppContext.BaseDirectory, fileName));
+            yield return Path.Combine(AppContext.BaseDirectory, fileName);
+            string? parentDir = null;
             try
             {
-                candidates.Add(Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", fileName)));
+                parentDir = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", fileName));
             }
             catch
             {
+                // ignored
             }
-        }
 
-        return candidates;
+            if (parentDir != null) yield return parentDir;
+        }
     }
 }
