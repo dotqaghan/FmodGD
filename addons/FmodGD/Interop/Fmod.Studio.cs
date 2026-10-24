@@ -227,12 +227,12 @@ public static unsafe partial class Fmod
                 return SystemSetNumListeners(this, numListeners);
             }
 
-            public Result GetListenerAttributes(int listener, Attributes3D* attributes, Vector* attenuationPosition = null)
+            public Result GetListenerAttributes(int listener, _3DAttributes* attributes, Vector* attenuationPosition = null)
             {
                 return SystemGetListenerAttributes(this, listener, attributes, attenuationPosition);
             }
 
-            public Result SetListenerAttributes(int listener, Attributes3D* attributes, Vector* attenuationPosition = null)
+            public Result SetListenerAttributes(int listener, _3DAttributes* attributes, Vector* attenuationPosition = null)
             {
                 return SystemSetListenerAttributes(this, listener, attributes, attenuationPosition);
             }
@@ -612,12 +612,12 @@ public static unsafe partial class Fmod
                 return EventInstanceSetPitch(this, pitch);
             }
 
-            public Result Get3DAttributes(Attributes3D* attributes)
+            public Result Get3DAttributes(_3DAttributes* attributes)
             {
                 return EventInstanceGet3DAttributes(this, attributes);
             }
 
-            public Result Set3DAttributes(Attributes3D* attributes)
+            public Result Set3DAttributes(_3DAttributes* attributes)
             {
                 return EventInstanceSet3DAttributes(this, attributes);
             }
@@ -1834,11 +1834,11 @@ public static unsafe partial class Fmod
 
         [LibraryImport(DllName, EntryPoint = "FMOD_Studio_System_GetListenerAttributes")]
         [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
-        internal static partial Result SystemGetListenerAttributes(System system, int index, Attributes3D* attributes, Vector* attenuationPosition);
+        internal static partial Result SystemGetListenerAttributes(System system, int index, _3DAttributes* attributes, Vector* attenuationPosition);
 
         [LibraryImport(DllName, EntryPoint = "FMOD_Studio_System_SetListenerAttributes")]
         [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
-        internal static partial Result SystemSetListenerAttributes(System system, int index, Attributes3D* attributes, Vector* attenuationPosition);
+        internal static partial Result SystemSetListenerAttributes(System system, int index, _3DAttributes* attributes, Vector* attenuationPosition);
 
         [LibraryImport(DllName, EntryPoint = "FMOD_Studio_System_GetListenerWeight")]
         [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
@@ -2098,11 +2098,11 @@ public static unsafe partial class Fmod
 
         [LibraryImport(DllName, EntryPoint = "FMOD_Studio_EventInstance_Get3DAttributes")]
         [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
-        internal static partial Result EventInstanceGet3DAttributes(EventInstance eventInstance, Attributes3D* attributes);
+        internal static partial Result EventInstanceGet3DAttributes(EventInstance eventInstance, _3DAttributes* attributes);
 
         [LibraryImport(DllName, EntryPoint = "FMOD_Studio_EventInstance_Set3DAttributes")]
         [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
-        internal static partial Result EventInstanceSet3DAttributes(EventInstance eventInstance, Attributes3D* attributes);
+        internal static partial Result EventInstanceSet3DAttributes(EventInstance eventInstance, _3DAttributes* attributes);
 
         [LibraryImport(DllName, EntryPoint = "FMOD_Studio_EventInstance_GetListenerMask")]
         [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]

@@ -36,12 +36,12 @@ public static class FmodGodotExtensions
         /// <returns>
         ///     The converted FMOD Attributes_3D
         /// </returns>
-        public Fmod.Attributes3D ToFmodAttributes(Vector3 velocity = default)
+        public Fmod._3DAttributes ToFmodAttributes(Vector3 velocity = default)
         {
             var forward = t.Basis.Z.LengthSquared() > 0 ? -t.Basis.Z.Normalized() : -Vector3.Back;
             var up = t.Basis.Y.LengthSquared() > 0 ? t.Basis.Y.Normalized() : Vector3.Up;
 
-            return new Fmod.Attributes3D
+            return new Fmod._3DAttributes
             {
                 Position = t.Origin.AsFmodVector(),
                 Forward = forward.AsFmodVector(),
@@ -60,12 +60,12 @@ public static class FmodGodotExtensions
         /// <returns>
         ///     The converted FMOD Attributes_3D
         /// </returns>
-        public Fmod.Attributes3D ToFmodAttributes(float pixelsPerMeter = 100.0f, Vector2 velocity = default)
+        public Fmod._3DAttributes ToFmodAttributes(float pixelsPerMeter = 100.0f, Vector2 velocity = default)
         {
             var ppm = pixelsPerMeter > 0f ? pixelsPerMeter : 100.0f;
             var f2d = t.Y.LengthSquared() > 0 ? -t.Y.Normalized() : Vector2.Up;
 
-            return new Fmod.Attributes3D
+            return new Fmod._3DAttributes
             {
                 Position = new Fmod.Vector { X = t.Origin.X / ppm, Y = 0, Z = t.Origin.Y / ppm },
                 Forward = new Fmod.Vector { X = f2d.X, Y = 0, Z = f2d.Y },

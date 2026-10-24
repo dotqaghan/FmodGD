@@ -855,7 +855,7 @@ public class FmodEventInstance : FmodResource
     ///     3D panning, doppler and the values of automatic distance and angle parameters.
     /// </remarks>
     /// <seealso cref="Attributes3D" />
-    public Fmod.Attributes3D Attributes3D { get => Get3DAttributes(); set => Set3DAttributes(ref value); }
+    public Fmod._3DAttributes Attributes3D { get => Get3DAttributes(); set => Set3DAttributes(ref value); }
 
     /// <summary>
     ///     The listener mask.
@@ -886,12 +886,12 @@ public class FmodEventInstance : FmodResource
     /// </returns>
     public (float Min, float Max) MinMaxDistance => GetMinMaxDistance();
 
-    private void Set3DAttributes(ref Fmod.Attributes3D attributes)
+    private void Set3DAttributes(ref Fmod._3DAttributes attributes)
     {
         ThrowIfDisposed();
         unsafe
         {
-            fixed (Fmod.Attributes3D* pAttr = &attributes)
+            fixed (Fmod._3DAttributes* pAttr = &attributes)
             {
                 var result = _handle.Set3DAttributes(pAttr);
                 FmodException.ThrowIfFailed(result);
@@ -899,10 +899,10 @@ public class FmodEventInstance : FmodResource
         }
     }
 
-    private Fmod.Attributes3D Get3DAttributes()
+    private Fmod._3DAttributes Get3DAttributes()
     {
         ThrowIfDisposed();
-        Fmod.Attributes3D attr;
+        Fmod._3DAttributes attr;
         unsafe
         {
             var result = _handle.Get3DAttributes(&attr);

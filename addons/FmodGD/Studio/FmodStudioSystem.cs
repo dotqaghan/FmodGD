@@ -1673,13 +1673,13 @@ public class FmodStudioSystem : FmodResource
     ///     </para>
     /// </remarks>
     /// <seealso cref="GetListenerAttributes" />
-    public void SetListenerAttributes(int listener, ref Fmod.Attributes3D attributes,
+    public void SetListenerAttributes(int listener, ref Fmod._3DAttributes attributes,
         Fmod.Vector? attenuationPosition = null)
     {
         ThrowIfDisposed();
         unsafe
         {
-            fixed (Fmod.Attributes3D* pAttr = &attributes)
+            fixed (Fmod._3DAttributes* pAttr = &attributes)
             {
                 if (attenuationPosition.HasValue)
                 {
@@ -1708,10 +1708,10 @@ public class FmodStudioSystem : FmodResource
     /// </returns>
     /// <seealso cref="NumListeners" />
     /// <seealso cref="SetListenerAttributes" />
-    public (Fmod.Attributes3D Attributes, Fmod.Vector AttenuationPosition) GetListenerAttributes(int listener)
+    public (Fmod._3DAttributes Attributes, Fmod.Vector AttenuationPosition) GetListenerAttributes(int listener)
     {
         ThrowIfDisposed();
-        Fmod.Attributes3D attr = default;
+        Fmod._3DAttributes attr = default;
         Fmod.Vector attPos = default;
         unsafe
         {

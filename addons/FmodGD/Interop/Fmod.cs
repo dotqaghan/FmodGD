@@ -64,7 +64,7 @@ using unsafe DspGetSampleRateFunc = delegate* unmanaged[Cdecl]<Fmod.DspState*, i
 using unsafe DspGetBlockSizeFunc = delegate* unmanaged[Cdecl]<Fmod.DspState*, uint*, Fmod.Result>;
 using unsafe DspGetSpeakerModeFunc = delegate* unmanaged[Cdecl]<Fmod.DspState*, Fmod.SpeakerMode*, Fmod.SpeakerMode*, Fmod.Result>;
 using unsafe DspGetClockFunc = delegate* unmanaged[Cdecl]<Fmod.DspState*, ulong*, uint*, uint*, Fmod.Result>;
-using unsafe DspGetListenerAttributesFunc = delegate* unmanaged[Cdecl]<Fmod.DspState*, int*, Fmod.Attributes3D*, Fmod.Result>;
+using unsafe DspGetListenerAttributesFunc = delegate* unmanaged[Cdecl]<Fmod.DspState*, int*, Fmod._3DAttributes*, Fmod.Result>;
 using unsafe DspGetUserDataFunc = delegate* unmanaged[Cdecl]<Fmod.DspState*, void**, Fmod.Result>;
 using unsafe DspGetIdleTimeFunc = delegate* unmanaged[Cdecl]<Fmod.DspState*, uint*, Fmod.Result>;
 using unsafe DspSetCooldownFunc = delegate* unmanaged[Cdecl]<Fmod.DspState*, uint, Fmod.Result>;
@@ -3862,7 +3862,7 @@ public static unsafe partial class Fmod
     }
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Ansi)]
-    public unsafe partial struct Attributes3D
+    public unsafe partial struct _3DAttributes
     {
         public Vector Position;
 
@@ -5336,9 +5336,9 @@ public static unsafe partial class Fmod
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Ansi)]
     public unsafe partial struct DspParameter3DAttributes
     {
-        public Attributes3D Relative;
+        public _3DAttributes Relative;
 
-        public Attributes3D Absolute;
+        public _3DAttributes Absolute;
     }
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Ansi)]
@@ -5347,18 +5347,18 @@ public static unsafe partial class Fmod
         public int NumListeners;
 
         // Array of 8 elements
-        public Attributes3D Relative_0;
-        public Attributes3D Relative_1;
-        public Attributes3D Relative_2;
-        public Attributes3D Relative_3;
-        public Attributes3D Relative_4;
-        public Attributes3D Relative_5;
-        public Attributes3D Relative_6;
-        public Attributes3D Relative_7;
+        public _3DAttributes Relative_0;
+        public _3DAttributes Relative_1;
+        public _3DAttributes Relative_2;
+        public _3DAttributes Relative_3;
+        public _3DAttributes Relative_4;
+        public _3DAttributes Relative_5;
+        public _3DAttributes Relative_6;
+        public _3DAttributes Relative_7;
 
         public fixed float Weight[8];
 
-        public Attributes3D Absolute;
+        public _3DAttributes Absolute;
     }
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Ansi)]

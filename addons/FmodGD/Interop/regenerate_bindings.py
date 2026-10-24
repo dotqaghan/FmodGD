@@ -1,14 +1,15 @@
 #!/usr/bin/env python
 """
-A tool to translate the C++ API of FMOD into a single C# class. This exists as I personally did not like the C# API FMOD
-provides for reasons such as it littering code completion, not following standard naming conventions and the use of
-DllImport instead of LibraryImport. Depends on libclang to function.
+A tool to translate the C++ API of FMOD into a single C# class. This exists as I personally did not like the C# API that
+FMOD provides for reasons such as it littering code completion, not following standard naming conventions and I also 
+wanted to make use of LibraryImport instead of DllImport. Depends on libclang to function.
 """
 import argparse
 import ast
 import ctypes.util
 import functools
 import glob
+import operator
 import os
 from pathlib import Path
 import re
@@ -17,104 +18,71 @@ import subprocess
 import clang.cindex
 
 ACRONYMS = {
-    "DSP": "Dsp", "GUID": "Guid", "CPU": "Cpu", "HRTF": "Hrtf",
-    "LFE": "Lfe", "PCM": "Pcm", "VCA": "Vca", "ASIO": "Asio",
-    "MPEG": "Mpeg", "ADPCM": "Adpcm", "XMA": "Xma", "FADPCM": "Fadpcm",
-    "FSB": "Fsb", "MIDI": "Midi", "HTML5": "Html5", "UWP": "Uwp",
-    "HTTP": "Http", "EOF": "Eof", "OK": "Ok", "API": "Api",
-    "ID": "Id", "3D": "3D", "2D": "2D", "DB": "Db"
+    "DSP": "Dsp", "GUID": "Guid", "CPU": "Cpu", "HRTF": "Hrtf", "LFE": "Lfe", "PCM": "Pcm", "VCA": "Vca", "ASIO": "Asio",
+    "MPEG": "Mpeg", "ADPCM": "Adpcm", "XMA": "Xma", "FADPCM": "Fadpcm", "FSB": "Fsb", "MIDI": "Midi", "HTML5": "Html5",
+    "UWP": "Uwp", "HTTP": "Http", "EOF": "Eof", "OK": "Ok", "API": "Api", "ID": "Id", "3D": "3D", "2D": "2D", "DB": "Db"
 }
 
 TYPE_MAP = {
-    "void": "void",
-    "int": "int",
-    "unsigned int": "uint",
-    "short": "short",
-    "unsigned short": "ushort",
-    "char": "sbyte",
-    "unsigned char": "byte",
-    "float": "float",
-    "double": "double",
-    "FMOD_BOOL": "int",
-    "bool": "bool",
-    "size_t": "nuint",
-    "unsigned long long": "ulong",
-    "long long": "long",
-    "unsigned long": "uint",
-    "long": "int",
+    "void": "void", "int": "int", "unsigned int": "uint", "short": "short", "unsigned short": "ushort", "char": "sbyte", 
+    "unsigned char": "byte", "float": "float", "double": "double", "FMOD_BOOL": "int", "bool": "bool", "size_t": "nuint",
+    "unsigned long long": "ulong", "long long": "long", "unsigned long": "uint", "long": "int",
 }
 
 CS_PRIMITIVES = {
-    "void", "int", "uint", "short", "ushort", "sbyte", "byte",
-    "float", "double", "bool", "nuint", "ulong", "long", "IntPtr", "UIntPtr", "string"
+    "void", "int", "uint", "short", "ushort", "sbyte", "byte", "float", "double", "bool", "nuint", "ulong", "long", 
+    "IntPtr", "UIntPtr", "string"
 }
 
 COLLIDING_CORE_STUDIO_TYPES: set[str] = set()
 FMOD_HANDLE_TYPES: set[str] = set()
-
-TYPE_NAME_OVERRIDES = {
-    "FMOD_3D_ATTRIBUTES": "Attributes3D",
-}
+FIXED_BUFFER_PRIMITIVES = { "byte", "sbyte", "char", "short", "ushort", "int", "uint", "long", "ulong", "float", "double", "bool" }
 
 CS_KEYWORDS = {
-    "abstract", "as", "base", "bool", "break", "byte", "case", "catch", "char", "checked",
-    "class", "const", "continue", "decimal", "default", "delegate", "do", "double", "else",
-    "enum", "event", "explicit", "extern", "false", "finally", "fixed", "float", "for",
-    "foreach", "goto", "if", "implicit", "in", "int", "interface", "internal", "is", "lock",
-    "long", "namespace", "new", "null", "object", "operator", "out", "override", "params",
-    "private", "protected", "public", "readonly", "ref", "return", "sbyte", "sealed",
-    "short", "sizeof", "stackalloc", "static", "string", "struct", "switch", "this", "throw",
-    "true", "try", "typeof", "uint", "ulong", "unchecked", "unsafe", "ushort", "using",
-    "virtual", "void", "volatile", "while"
+    "abstract", "as", "base", "bool", "break", "byte", "case", "catch", "char", "checked", "class", "const", "continue",
+    "decimal", "default", "delegate", "do", "double", "else", "enum", "event", "explicit", "extern", "false", "finally",
+    "fixed", "float", "for", "foreach", "goto", "if", "implicit", "in", "int", "interface", "internal", "is", "lock",
+    "long", "namespace", "new", "null", "object", "operator", "out", "override", "params", "private", "protected",
+    "public", "readonly", "ref", "return", "sbyte", "sealed", "short", "sizeof", "stackalloc", "static", "string",
+    "struct", "switch", "this", "throw", "true", "try", "typeof", "uint", "ulong", "unchecked", "unsafe", "ushort",
+    "using", "virtual", "void", "volatile", "while"
 }
 
+# you wouldn't want to scroll right here
 _KNOWN_SUBWORDS_RAW = [
-    "0", "1", "2", "2d", "3", "3d", "4", "5", "6", "7", "8", "9", "aaudio", "absolute", "access", "accurate", "active", "add", "additive", "adpcm", "advanced", "affinity", "ahead", "aiff", "align", "alignment", "all", "alley", "alloc", "allocated", "allocation", "alloced", "allow", "already", "alsa", "ambient", "amp", "analyzing", "angle", "api", "arena", "array", "as", "asf", "asio", "async", "at", "at9", "attach", "attack", "attenuation", "attribs", "attributes", "audibility", "audible", "audio", "auditorium", "auth", "auto", "automatic", "aux", "axis", "back", "bad", "band", "bank", "bar", "bathroom", "beat", "becomes", "behavior", "biased", "bidi", "binary", "bit", "bits", "blackman", "blend", "block", "blocking", "bool", "boolean", "buffer", "buffered", "buffering", "buffers", "build", "bus", "by", "bypass", "bytes", "call", "callback", "callbacks", "camera", "cancel", "cant", "capacity", "capture", "card", "carpet", "carpetted", "cave", "cb", "ceiling", "cell", "center", "centroid", "ch0", "ch1", "ch2", "ch3", "ch4", "ch5", "ch6", "ch7", "ch8", "ch9", "change", "changed", "channel", "channels", "chk", "chorus", "city", "clean", "cleanup", "clip", "clock", "close", "closest", "code", "codec", "codecs", "command", "commands", "comment", "common", "complex", "compress", "compressed", "compression", "concert", "cone", "config", "connect", "connected", "connecting", "connection", "control", "controlled", "controller", "convolution", "cooldown", "copy", "core", "corridor", "could", "count", "cpu", "create", "created", "creator", "critical", "crossover", "cubic", "curr", "current", "cust", "custom", "cut", "data", "db", "debug", "decay", "decode", "decompress", "def", "default", "deferred", "delay", "delete", "density", "depth", "deregister", "desc", "description", "destroy", "destroyed", "detach", "detect", "device", "dft", "dialog", "diffusion", "direct", "direction", "disabled", "disconnect", "disconnected", "discrete", "disk", "display", "distance", "distortion", "distributed", "dls", "dma", "dolby", "done", "dont", "doppler", "double", "down", "driver", "drivers", "dry", "dsp", "duty", "dynamic", "dynamics", "early", "echo", "effects", "ejected", "elevation", "enable", "enabled", "encryption", "end", "entry", "eof", "eq", "error", "err", "errors", "event", "ex", "exclusive", "expand", "exponent", "expression", "extent", "external", "extra", "extreme", "face", "factor", "fade", "fader", "fadpcm", "fail", "failed", "fast", "feed", "feeder", "fft", "file", "filter", "final", "finite", "flac", "flags", "flange", "float", "flush", "fmod", "force", "forest", "format", "forward", "found", "foundation", "fraction", "frame", "free", "freq", "frequency", "from", "front", "fsb", "func", "function", "functions", "gain", "game", "generic", "geometry", "get", "global", "go", "goes", "granularity", "group", "grouping", "groups", "guid", "hall", "hallway", "hamming", "handed", "handle", "hangar", "hanning", "hardware", "harris", "has", "head", "header", "height", "hex", "high", "histogram", "hop", "hrtf", "http", "hwnd", "icecast", "id", "idle", "ids", "ignore", "imag", "immediate", "in", "inclusion", "inclusive", "index", "inf", "info", "init", "initial", "initialization", "initialize", "initialized", "input", "inputs", "instance", "int", "integer", "integrated", "internal", "interp", "invalid", "inverse", "ir", "is", "it", "key", "label", "labeled", "last", "late", "left", "len", "length", "lerp", "level", "levels", "lfe", "limiter", "line", "linear", "linked", "list", "listener", "listeners", "live", "living", "load", "loaded", "loading", "lock", "locked", "log", "long", "look", "loop", "lost", "lot", "loudness", "low", "lower", "lowest", "lrc", "makeup", "manager", "many", "mapping", "marker", "mask", "master", "matrix", "max", "media", "medium", "mem", "memory", "metadata", "meter", "metering", "method", "mid", "midi", "min", "minimum", "mismatch", "missing", "mix", "mixer", "mod", "mode", "momentary", "mono", "mountains", "move", "mpeg", "ms", "multi", "music", "mute", "name", "needs", "nested", "net", "network", "nnaudio", "no", "non", "none", "normal", "normalize", "normalized", "not", "notch", "nrt", "num", "number", "object", "objects", "occlusion", "of", "off", "ogg", "ohaudio", "ok", "oneshot", "only", "open", "operation", "opt", "opus", "or", "order", "orientation", "orig", "oscillator", "other", "out", "output", "outputs", "overall", "overlap", "override", "padded", "pan", "param", "parameter", "parameters", "params", "parent", "parking", "parse", "part", "parts", "pass", "path", "pattern", "pause", "paused", "pcm", "peak", "peaking", "percent", "percentile", "perform", "period", "persistent", "personal", "phase", "piecewise", "pipe", "pitch", "plain", "platform", "playback", "play", "played", "playing", "plug", "plugin", "plugins", "point", "points", "policy", "polygon", "polyphony", "pool", "port", "pos", "position", "post", "pre", "prefer", "preset", "priority", "pro", "process", "profile", "profiler", "programmer", "prop", "propagate", "properties", "property", "proxy", "ptr", "pulse", "quad", "quarry", "query", "queue", "ramp", "random", "range", "rate", "ratio", "raw", "read", "real", "realloc", "rear", "rears", "record", "recording", "rect", "ref", "reference", "register", "reinitialize", "relative", "release", "remove", "replay", "request", "resampler", "reserved", "reset", "resonance", "resource", "response", "restarted", "result", "resume", "retrieve", "retrieved", "return", "reverb", "right", "rms", "rolloff", "room", "rotation", "row", "s3m", "sample", "samples", "save", "scale", "schedule", "sdk", "search", "seed", "seek", "seeking", "send", "separation", "server", "set", "settings", "sewer", "sfx", "shape", "shelf", "shift", "short", "should", "shoutcast", "show", "side", "sided", "sidechain", "signature", "silence", "simple", "size", "skew", "skip", "sl", "slope", "snapshot", "socket", "software", "sound", "source", "space", "spatial", "speaker", "speakers", "spectral", "spectrum", "speed", "spline", "spread", "square", "squared", "stack", "stall", "standard", "start", "started", "starting", "starving", "state", "stats", "steal", "stereo", "stolen", "stone", "stop", "stopped", "stopping", "str", "stream", "streaming", "string", "studio", "subsound", "subsounds", "suggested", "sum", "surround", "suspend", "sustain", "sustaining", "sync", "synchronous", "sys", "system", "systems", "tag", "tags", "tail", "taper", "tapered", "target", "tell", "temp", "tempo", "term", "thread", "three", "threshold", "thru", "time", "timestamps", "to", "too", "tools", "top", "total", "trace", "track", "tracking", "transceiver", "transmit", "tremolo", "triangle", "true", "truncated", "tty", "type", "uid", "underrun", "underwater", "unencrypted", "ungroup", "unimplemented", "uninitialized", "unique", "unit", "unknown", "unload", "unloaded", "unloading", "unlock", "unregister", "unsafe", "unsupported", "up", "update", "updated", "upper", "url", "usage", "use", "user", "utf16", "utf16be", "utf8", "val", "valid", "value", "values", "vca", "vector", "vel", "velocity", "version", "vertex", "vertices", "very", "vibration", "virtual", "voice", "vol", "volume", "vorbis", "warning", "was", "wav", "wave", "webaudio", "weight", "weighting", "wet", "width", "window", "winsonic", "word", "worklet", "world", "would", "write", "writer", "x", "xm", "xma", "y", "z", "zoom", "busy", "compressor", "hf", "inside", "maximizer", "maximum", "outside", "ready", "through", "with",
-    "include", "included", "including", "binaural", "ambisonic", "ambisonics", "timeline"
+    "0", "1", "2", "2d", "3", "3d", "4", "5", "6", "7", "8", "9", "aaudio", "absolute", "access", "accurate", "active", "add", "additive", "adpcm", "advanced", "affinity", "ahead", "aiff", "align", "alignment", "all", "alley", "alloc", "allocated", "allocation", "alloced", "allow", "already", "alsa", "ambient", "amp", "analyzing", "angle", "api", "arena", "array", "as", "asf", "asio", "async", "at", "at9", "attach", "attack", "attenuation", "attribs", "attributes", "audibility", "audible", "audio", "auditorium", "auth", "auto", "automatic", "aux", "axis", "back", "bad", "band", "bank", "bar", "bathroom", "beat", "becomes", "behavior", "biased", "bidi", "binary", "bit", "bits", "blackman", "blend", "block", "blocking", "bool", "boolean", "buffer", "buffered", "buffering", "buffers", "build", "bus", "by", "bypass", "bytes", "call", "callback", "callbacks", "camera", "cancel", "cant", "capacity", "capture", "card", "carpet", "carpetted", "cave", "cb", "ceiling", "cell", "center", "centroid", "ch0", "ch1", "ch2", "ch3", "ch4", "ch5", "ch6", "ch7", "ch8", "ch9", "change", "changed", "channel", "channels", "chk", "chorus", "city", "clean", "cleanup", "clip", "clock", "close", "closest", "code", "codec", "codecs", "command", "commands", "comment", "common", "complex", "compress", "compressed", "compression", "concert", "cone", "config", "connect", "connected", "connecting", "connection", "control", "controlled", "controller", "convolution", "cooldown", "copy", "core", "corridor", "could", "count", "cpu", "create", "created", "creator", "critical", "crossover", "cubic", "curr", "current", "cust", "custom", "cut", "data", "db", "debug", "decay", "decode", "decompress", "def", "default", "deferred", "delay", "delete", "density", "depth", "deregister", "desc", "description", "destroy", "destroyed", "detach", "detect", "device", "dft", "dialog", "diffusion", "direct", "direction", "disabled", "disconnect", "disconnected", "discrete", "disk", "display", "distance", "distortion", "distributed", "dls", "dma", "dolby", "done", "dont", "doppler", "double", "down", "driver", "drivers", "dry", "dsp", "duty", "dynamic", "dynamics", "early", "echo", "effects", "ejected", "elevation", "enable", "enabled", "encryption", "end", "entry", "eof", "eq", "error", "err", "errors", "event", "ex", "exclusive", "expand", "exponent", "expression", "extent", "external", "extra", "extreme", "face", "factor", "fade", "fader", "fadpcm", "fail", "failed", "fast", "feed", "feeder", "fft", "file", "filter", "final", "finite", "flac", "flags", "flange", "float", "flush", "fmod", "force", "forest", "format", "forward", "found", "foundation", "fraction", "frame", "free", "freq", "frequency", "from", "front", "fsb", "func", "function", "functions", "gain", "game", "generic", "geometry", "get", "global", "go", "goes", "granularity", "group", "grouping", "groups", "guid", "hall", "hallway", "hamming", "handed", "handle", "hangar", "hanning", "hardware", "harris", "has", "head", "header", "height", "hex", "high", "histogram", "hop", "hrtf", "http", "hwnd", "icecast", "id", "idle", "ids", "ignore", "imag", "immediate", "in", "inclusion", "inclusive", "index", "inf", "info", "init", "initial", "initialization", "initialize", "initialized", "input", "inputs", "instance", "int", "integer", "integrated", "internal", "interp", "invalid", "inverse", "ir", "is", "it", "key", "label", "labeled", "last", "late", "left", "len", "length", "lerp", "level", "levels", "lfe", "limiter", "line", "linear", "linked", "list", "listener", "listeners", "live", "living", "load", "loaded", "loading", "lock", "locked", "log", "long", "look", "loop", "lost", "lot", "loudness", "low", "lower", "lowest", "lrc", "makeup", "manager", "many", "mapping", "marker", "mask", "master", "matrix", "max", "media", "medium", "mem", "memory", "metadata", "meter", "metering", "method", "mid", "midi", "min", "minimum", "mismatch", "missing", "mix", "mixer", "mod", "mode", "momentary", "mono", "mountains", "move", "mpeg", "ms", "multi", "music", "mute", "name", "needs", "nested", "net", "network", "nnaudio", "no", "non", "none", "normal", "normalize", "normalized", "not", "notch", "nrt", "num", "number", "object", "objects", "occlusion", "of", "off", "ogg", "ohaudio", "ok", "oneshot", "only", "open", "operation", "opt", "opus", "or", "order", "orientation", "orig", "oscillator", "other", "out", "output", "outputs", "overall", "overlap", "override", "padded", "pan", "param", "parameter", "parameters", "params", "parent", "parking", "parse", "part", "parts", "pass", "path", "pattern", "pause", "paused", "pcm", "peak", "peaking", "percent", "percentile", "perform", "period", "persistent", "personal", "phase", "piecewise", "pipe", "pitch", "plain", "platform", "playback", "play", "played", "playing", "plug", "plugin", "plugins", "point", "points", "policy", "polygon", "polyphony", "pool", "port", "pos", "position", "post", "pre", "prefer", "preset", "priority", "pro", "process", "profile", "profiler", "programmer", "prop", "propagate", "properties", "property", "proxy", "ptr", "pulse", "quad", "quarry", "query", "queue", "ramp", "random", "range", "rate", "ratio", "raw", "read", "real", "realloc", "rear", "rears", "record", "recording", "rect", "ref", "reference", "register", "reinitialize", "relative", "release", "remove", "replay", "request", "resampler", "reserved", "reset", "resonance", "resource", "response", "restarted", "result", "resume", "retrieve", "retrieved", "return", "reverb", "right", "rms", "rolloff", "room", "rotation", "row", "s3m", "sample", "samples", "save", "scale", "schedule", "sdk", "search", "seed", "seek", "seeking", "send", "separation", "server", "set", "settings", "sewer", "sfx", "shape", "shelf", "shift", "short", "should", "shoutcast", "show", "side", "sided", "sidechain", "signature", "silence", "simple", "size", "skew", "skip", "sl", "slope", "snapshot", "socket", "software", "sound", "source", "space", "spatial", "speaker", "speakers", "spectral", "spectrum", "speed", "spline", "spread", "square", "squared", "stack", "stall", "standard", "start", "started", "starting", "starving", "state", "stats", "steal", "stereo", "stolen", "stone", "stop", "stopped", "stopping", "str", "stream", "streaming", "string", "studio", "subsound", "subsounds", "suggested", "sum", "surround", "suspend", "sustain", "sustaining", "sync", "synchronous", "sys", "system", "systems", "tag", "tags", "tail", "taper", "tapered", "target", "tell", "temp", "tempo", "term", "thread", "three", "threshold", "thru", "time", "timestamps", "to", "too", "tools", "top", "total", "trace", "track", "tracking", "transceiver", "transmit", "tremolo", "triangle", "true", "truncated", "tty", "type", "uid", "underrun", "underwater", "unencrypted", "ungroup", "unimplemented", "uninitialized", "unique", "unit", "unknown", "unload", "unloaded", "unloading", "unlock", "unregister", "unsafe", "unsupported", "up", "update", "updated", "upper", "url", "usage", "use", "user", "utf16", "utf16be", "utf8", "val", "valid", "value", "values", "vca", "vector", "vel", "velocity", "version", "vertex", "vertices", "very", "vibration", "virtual", "voice", "vol", "volume", "vorbis", "warning", "was", "wav", "wave", "webaudio", "weight", "weighting", "wet", "width", "window", "winsonic", "word", "worklet", "world", "would", "write", "writer", "x", "xm", "xma", "y", "z", "zoom", "busy", "compressor", "hf", "inside", "maximizer", "maximum", "outside", "ready", "through", "with", "include", "included", "including", "binaural", "ambisonic", "ambisonics", "timeline"
 ]
-# Set for O(1) membership; sorted list for greedy longest-prefix matching
 KNOWN_SUBWORDS = set(_KNOWN_SUBWORDS_RAW)
 _SORTED_SUBWORDS = sorted(_KNOWN_SUBWORDS_RAW, key=len, reverse=True)
 
-def split_camel(s: str) -> list[str]:
-    """Split a camelCase or PascalCase identifier into words, preserving acronyms and digits."""
-    s1 = re.sub(r'([a-z0-9])([A-Z])', r'\1_\2', s)
-    s2 = re.sub(r'([A-Z]+)([A-Z][a-z])', r'\1_\2', s1)
-    s3 = re.sub(r'([a-zA-Z])([0-9])', r'\1_\2', s2)
-    s4 = re.sub(r'([0-9])([a-zA-Z])', r'\1_\2', s3)
-    return [p for p in s4.split('_') if p]
+_CAMEL_RE = re.compile(r'[A-Z]+(?=[A-Z][a-z])|[A-Z]?[a-z]+|[A-Z]+|[0-9]+')
 
-def learn_subwords_from_classes(classes: dict[str, dict]) -> None:
-    """Discover subwords automatically from C++ camelCase method names."""
+def learn_subwords(classes: dict[str, dict]) -> None:
+    """Add to known subwords from C++ method names which are in camelCase."""        
     new_words = set()
     for cls in classes.values():
         for m in cls.get('methods', []):
-            for w in split_camel(m.get('name', '')):
+            for w in  _CAMEL_RE.findall(m.get('name', '')):
                 low = w.lower()
-                if len(low) > 1 and low not in KNOWN_SUBWORDS:
-                    new_words.add(low)
+                if len(low) > 1 and low not in KNOWN_SUBWORDS: new_words.add(low)
     if new_words:
         global _SORTED_SUBWORDS
         KNOWN_SUBWORDS.update(new_words)
         _SORTED_SUBWORDS = sorted(KNOWN_SUBWORDS, key=len, reverse=True)
-        split_into_known_parts.cache_clear()
+        _segment_compound.cache_clear()
         pascal_case.cache_clear()
-        camel_case.cache_clear()
+        format_param.cache_clear()
 
 
 @functools.lru_cache(maxsize=None)
-def split_into_known_parts(word: str) -> list[str]:
-    """Split a single word into known subwords using memoized backtracking."""
+def _segment_compound(word: str) -> list[str]:
     s = word.lower()
-    if not s:
-        return []
+    if not s: return []
     memo: dict[str, list[str] | None] = {}
     
     def partition(text: str) -> list[str] | None:
-        if not text:
-            return []
-        if text in memo:
-            return memo[text]
+        if not text: return []
+        if text in memo: return memo[text]
         if text in KNOWN_SUBWORDS or (text.endswith('s') and text[:-1] in KNOWN_SUBWORDS):
             res = [text]
         else:
@@ -124,90 +92,29 @@ def split_into_known_parts(word: str) -> list[str]:
 
     return partition(s) or [s]
 
-def get_parts(s: str) -> list[str]:
-    """Split a snake_case string into parts using known subwords."""
-    return [part for rp in s.split('_') if rp for part in split_into_known_parts(rp)]
-
-def _capitalize_part(p: str) -> str:
-    """Title-case a single word part, honouring the ACRONYMS table."""
-    up = p.upper()
-    return ACRONYMS[up] if up in ACRONYMS else p[0].upper() + p[1:].lower()
+def _title(word: str) -> str:
+    """Title-case a single word, preserving known acronym casing."""
+    return ACRONYMS.get(word.upper()) or (word[0].upper() + word[1:].lower())
+    
+_PREFIX_RE = re.compile(r'^(?:FMOD_STUDIO_|FMOD_Studio_|FMOD_|fmod_)')
 
 @functools.lru_cache(maxsize=None)
-def pascal_case(s: str) -> str:
-    """Convert a C identifier to PascalCase, strip FMOD prefixes, and handle leading digits."""
-    for prefix in ("FMOD_STUDIO_", "FMOD_Studio_", "FMOD_", "fmod_"):
-        if s.startswith(prefix):
-            s = s[len(prefix):]
-            break
-    val = "".join(_capitalize_part(p) for p in get_parts(s) if p)
+def pascal_case(ident: str) -> str:
+    """Convert a C/C++ identifier to C# PascalCase, stripping FMOD prefixes."""
+    ident = _PREFIX_RE.sub('', ident)
+    words = [w for chunk in ident.split('_') if chunk for w in _segment_compound(chunk)]
+    val = "".join(_title(w) for w in words)
     return f"_{val}" if val and val[0].isdigit() else val
 
 @functools.lru_cache(maxsize=None)
-def camel_case(s: str) -> str:
-    """Convert a C identifier to camelCase and handle leading digits."""
-    parts = get_parts(s)
-    if not parts:
+def format_param(ident: str) -> str:
+    """Convert a C parameter name to C# camelCase and escape reserved keywords."""
+    words = [w for chunk in ident.split('_') if chunk for w in _segment_compound(chunk)]
+    if not words:
         return ""
-    val = parts[0].lower() + "".join(_capitalize_part(p) for p in parts[1:])
-    return f"_{val}" if val and val[0].isdigit() else val
-
-def get_type_name(name: str) -> str:
-    """Retrieve C# override name or generate PascalCase name for a type."""
-    return TYPE_NAME_OVERRIDES.get(name) or pascal_case(name)
-
-def escape_keyword(name: str) -> str:
-    """Prefix C# keywords with @."""
-    return f"@{name}" if name in CS_KEYWORDS else name
-
-def translate_param_name(name: str) -> str:
-    """Convert parameter name to camelCase and escape C# keywords."""
-    return escape_keyword(camel_case(name)) if name else name
-
-
-def translate_type(c_type: str, callbacks: dict | None = None, is_studio: bool = False, type_map: dict | None = None) -> str:
-    """Translate C/C++ types to their corresponding C# representation."""
-    # Normalize C type name
-    t = re.sub(r'\bconst\b', '', c_type).strip()
-    t = re.sub(r'^(enum|struct)\s+', '', t).strip()
-    t = re.sub(r'\s*\*\s*', '*', re.sub(r'\s+', ' ', t)).strip()
-
-    # Peel trailing pointer stars
-    stars = "*" * (len(t) - len(t.rstrip("*")))
-    t = t.rstrip("*").strip()
-
-    t_clean = t
-    if "::" in t_clean:
-        t_clean = t_clean.split("::")[-1]
-    if t_clean in FMOD_HANDLE_TYPES and stars.endswith("*"):
-        stars = stars[:-1]
-
-    if callbacks and t in callbacks:
-        if not stars:
-            alias = get_type_name(t)
-            if is_studio and alias in COLLIDING_CORE_STUDIO_TYPES and t.startswith("FMOD_") and not t.startswith("FMOD_STUDIO_"):
-                return f"Core{alias}"
-            return alias
-        cb = callbacks[t]
-        param_types = [translate_type(p['type'], callbacks, is_studio=is_studio, type_map=type_map) for p in cb['params']]
-        ret = translate_type(cb['return_type'], callbacks, is_studio=is_studio, type_map=type_map)
-        return f"delegate* unmanaged[Cdecl]<{', '.join(param_types + [ret])}>{stars}"
-
-    active_type_map = type_map if type_map is not None else TYPE_MAP
-    base = active_type_map.get(t) or TYPE_NAME_OVERRIDES.get(t) or pascal_case(t)
-    if is_studio and base in COLLIDING_CORE_STUDIO_TYPES and t.startswith("FMOD_") and not t.startswith("FMOD_STUDIO_"):
-        base = "Fmod." + base
-    return base + stars
-
-def translate_type_cpp(cpp_type: str, callbacks: dict | None = None, is_studio: bool = False, type_map: dict | None = None) -> str:
-    """Translate C++ namespace-qualified types to their corresponding C# representation."""
-    t = re.sub(r'\b(const|struct|enum|class)\b', '', cpp_type).strip()
-    is_core = t.startswith("FMOD::") and not t.startswith("FMOD::Studio::")
-    t = t.removeprefix("FMOD::Studio::").removeprefix("FMOD::")
-    res = translate_type(t, callbacks, is_studio=is_studio, type_map=type_map)
-    if is_core and is_studio and not res.startswith("Fmod.") and res.replace("*", "").strip() in COLLIDING_CORE_STUDIO_TYPES:
-        res = "Fmod." + res
-    return res
+    val = words[0].lower() + "".join(_title(w) for w in words[1:])
+    val = f"_{val}" if val[0].isdigit() else val
+    return f"@{val}" if val in CS_KEYWORDS else val
 
 def qualify_type_for_alias(cs_type: str, is_studio: bool, studio_cs_names: set[str]) -> str:
     """Qualify FMOD types with Fmod. or Fmod.Studio. for file-scoped using aliases."""
@@ -219,6 +126,238 @@ def qualify_type_for_alias(cs_type: str, is_studio: bool, studio_cs_names: set[s
         return f"Fmod.Studio.{base}{stars}"
     return f"Fmod.{base}{stars}"
 
+def get_common_prefix(names: list[str]) -> str:
+    """Find common prefix among multiple string identifiers, ending at an underscore."""
+    prefix = os.path.commonprefix(names)
+    idx = prefix.rfind('_')
+    return prefix[:idx + 1] if idx != -1 else prefix
+
+def format_enum_member(member_name: str, prefix: str) -> str:
+    """Translate an enum member name by stripping the common prefix and converting to PascalCase."""
+    name = member_name[len(prefix):] if prefix and member_name.startswith(prefix) else member_name
+    return pascal_case(name)
+
+def clean_header_comment(comment_text: str | None) -> str | None:
+    if not comment_text: return None
+    lines = []
+    for line in comment_text.splitlines():
+        line = line.strip()
+        line = line.removeprefix("/*").removesuffix("*/").strip()
+        line = line.removeprefix("//").strip()
+        if line.startswith("*"):
+            if re.match(r'^\*+$', line): continue
+            line = line[1:].strip()
+        if line and not re.match(r'^[=\*\-#\s\+]+$', line):
+            lines.append(line)
+    return "\n".join(lines) if lines else None
+
+def format_comment(comment_text: str | None, indent_str: str = "    ", pad: bool = True) -> list[str]:
+    cleaned = clean_header_comment(comment_text)
+    if not cleaned: return []
+    lines = [f"{indent_str}// {line}" for line in cleaned.split('\n')]
+    return ["", *lines, ""] if pad else lines
+
+def parse_error_strings(errors_header_path: str) -> dict[str, str]:
+    path = Path(errors_header_path)
+    if not path.exists(): return {}
+    content = path.read_text(encoding='utf-8', errors='ignore')
+    return {m.group(1): m.group(2) for m in re.finditer(r'case\s+(FMOD_ERR_\w+|FMOD_OK):\s*return\s*"(.*?)";', content)}
+
+# Shared helpers used by generate_bindings
+
+def _tuint_prefix(tuint: str) -> str:
+    """Return the define-prefix for a typedef-uint enum name."""
+    return tuint[:-5] if tuint.endswith("FLAGS") else tuint[:-4] if tuint.endswith("TYPE") else tuint
+
+def get_matching_defines(tuint: str, parsed_data: dict) -> list[tuple[str, str]]:
+    """Return [(name, value)] for every #define that belongs to *tuint*."""
+    if tuint in parsed_data.get('typedef_uint_grouped_defines', {}):
+        return parsed_data['typedef_uint_grouped_defines'][tuint]
+    prefix = _tuint_prefix(tuint).rstrip("_") + "_"
+    return [
+        (d, v) for d, v in parsed_data['defines'].items()
+        if d.startswith(prefix)
+    ]
+
+def _is_enclosed_in_parens(s: str) -> bool:
+    if not (s.startswith("(") and s.endswith(")")):
+        return False
+    depth = 0
+    for ch in s[:-1]:
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+            if depth == 0: return False
+    return depth == 1
+
+_CAST_RE = re.compile(
+    r'\(\s*(?:unsigned\s+int|unsigned\s+short|unsigned\s+long\s+long|unsigned\s+long|long\s+long|long|int|FMOD_\w+)\s*\)(?=\s*\S)'
+)
+_INT_SUFFIX_RE = re.compile(r'\b(0x[0-9a-fA-F]+|\d+)[uUlL]+\b')
+
+def strip_c_syntax(expr: str) -> str:
+    """Strip outer parens, C casts, and integer suffixes from an expression."""
+    s = expr.strip()
+    while _is_enclosed_in_parens(s):
+        s = s[1:-1].strip()
+    s = _CAST_RE.sub('', s)
+    s = _INT_SUFFIX_RE.sub(r'\1', s).strip()
+    while _is_enclosed_in_parens(s):
+        s = s[1:-1].strip()
+    return s
+
+_AST_OPS = {
+    ast.UAdd: operator.pos, ast.USub: operator.neg, ast.Invert: operator.invert,
+    ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul,
+    ast.FloorDiv: operator.floordiv, ast.LShift: operator.lshift,
+    ast.RShift: operator.rshift, ast.BitOr: operator.or_,
+    ast.BitAnd: operator.and_, ast.BitXor: operator.xor,
+}
+
+def _eval_ast_node(node: ast.AST) -> int:
+    match node:
+        case ast.Expression(body=body):
+            return _eval_ast_node(body)
+        case ast.Constant(value=int(val)) if not isinstance(val, bool):
+            return val
+        case ast.UnaryOp(op=op, operand=operand) if type(op) in _AST_OPS:
+            return _AST_OPS[type(op)](_eval_ast_node(operand))
+        case ast.BinOp(left=left, op=op, right=right) if type(op) in _AST_OPS:
+            return _AST_OPS[type(op)](_eval_ast_node(left), _eval_ast_node(right))
+        case _:
+            raise ValueError(f"Unsupported AST node: {type(node)}")
+
+def safe_eval_expr(expr_str: str, defines: dict[str, str], visited: set[str] | None = None) -> int | None:
+    current_visited = set(visited) if visited is not None else set()
+    s = strip_c_syntax(expr_str)
+    
+    try:
+        return int(s, 0)
+    except ValueError:
+        pass
+
+    def _sub_define(m: re.Match) -> str:
+        k = m.group(0)
+        if k in defines and k not in current_visited:
+            sub_val = safe_eval_expr(defines[k], defines, current_visited | {k})
+            if sub_val is not None: return str(sub_val)
+        return k
+
+    s_sub = re.sub(r'\b[A-Za-z_][A-Za-z0-9_]*\b', _sub_define, s)
+    
+    try:
+        tree = ast.parse(s_sub, mode='eval')
+        return _eval_ast_node(tree)
+    except Exception:
+        return None
+
+def resolve_constant(val_str: str, defines: dict[str, str], visited: set[str] | None = None) -> int:
+    """Resolve a C constant string (possibly a named define) to an integer."""
+    res = safe_eval_expr(val_str, defines, visited)
+    return res if res is not None else 1
+
+def format_macro_expr(
+    raw_val: str,
+    parsed_data: dict,
+    c_prefix: str,
+    matching_define_names: set[str],
+    enum_member_map: dict[str, str] | None = None
+) -> str:
+    """Strip C casts and replace known define names with their C# equivalents."""
+    val = strip_c_syntax(raw_val)
+
+    defines = parsed_data.get('defines', {})
+    def _replace_ident(match: re.Match) -> str:
+        k = match.group(0)
+        if k in matching_define_names:
+            return format_enum_member(k, c_prefix)
+        if enum_member_map and k in enum_member_map:
+            return enum_member_map[k]
+        if k in defines:
+            return pascal_case(k)
+        return k
+
+    return re.sub(r'\b[A-Za-z_][A-Za-z0-9_]*\b', _replace_ident, val)
+
+def init_type_sets(core_data: dict, studio_data: dict) -> None:
+    FMOD_HANDLE_TYPES.clear()
+    COLLIDING_CORE_STUDIO_TYPES.clear()
+
+    all_structs = set(core_data.get('structs', {}).keys()) | set(studio_data.get('structs', {}).keys())
+    all_raw_handles = [h for h in (core_data.get('handles', []) + studio_data.get('handles', [])) if h not in all_structs]
+    for h in all_raw_handles:
+        FMOD_HANDLE_TYPES.add(h)
+        FMOD_HANDLE_TYPES.add(pascal_case(h))
+    for c_name in list(core_data.get('classes', {}).keys()) + list(studio_data.get('classes', {}).keys()):
+        FMOD_HANDLE_TYPES.add(c_name)
+        FMOD_HANDLE_TYPES.add(pascal_case(c_name))
+
+    def _get_cs_types(data: dict) -> set[str]:
+        types = set()
+        for h in data.get('handles', []):
+            if h not in all_structs:
+                types.add(pascal_case(h))
+        for e in data.get('enums', {}):
+            types.add(pascal_case(e))
+        for s in data.get('structs', {}):
+            types.add(pascal_case(s))
+        for tu in data.get('typedef_uints', []):
+            if get_matching_defines(tu, data):
+                types.add(pascal_case(tu))
+        for cb in data.get('callbacks', {}):
+            types.add(pascal_case(cb))
+        for c in data.get('classes', {}):
+            types.add(pascal_case(c))
+        return types
+
+    COLLIDING_CORE_STUDIO_TYPES.update(_get_cs_types(core_data) & _get_cs_types(studio_data))
+
+
+def map_c_type(c_type: str, callbacks: dict | None = None, is_studio: bool = False, type_map: dict | None = None) -> str:
+    """Translate C types to their corresponding C# representation."""
+    t = re.sub(r'\bconst\b', '', c_type).strip()
+    t = re.sub(r'^(enum|struct)\s+', '', t).strip()
+    t = re.sub(r'\s*\*\s*', '*', re.sub(r'\s+', ' ', t)).strip()
+
+    stars = "*" * (len(t) - len(t.rstrip("*")))
+    t = t.rstrip("*").strip()
+
+    t_clean = t
+    if "::" in t_clean:
+        t_clean = t_clean.split("::")[-1]
+    if t_clean in FMOD_HANDLE_TYPES and stars.endswith("*"):
+        stars = stars[:-1]
+
+    if callbacks and t in callbacks:
+        if not stars:
+            alias = pascal_case(t)
+            if is_studio and alias in COLLIDING_CORE_STUDIO_TYPES and t.startswith("FMOD_") and not t.startswith("FMOD_STUDIO_"):
+                return f"Core{alias}"
+            return alias
+        cb = callbacks[t]
+        param_types = [map_c_type(p['type'], callbacks, is_studio=is_studio, type_map=type_map) for p in cb['params']]
+        ret = map_c_type(cb['return_type'], callbacks, is_studio=is_studio, type_map=type_map)
+        return f"delegate* unmanaged[Cdecl]<{', '.join(param_types + [ret])}>{stars}"
+
+    active_type_map = type_map if type_map is not None else TYPE_MAP
+    base = active_type_map.get(t) or pascal_case(t)
+    if is_studio and base in COLLIDING_CORE_STUDIO_TYPES and t.startswith("FMOD_") and not t.startswith("FMOD_STUDIO_"):
+        base = "Fmod." + base
+    return base + stars
+
+
+def map_cpp_type(cpp_type: str, callbacks: dict | None = None, is_studio: bool = False, type_map: dict | None = None) -> str:
+    """Translate C++ namespace-qualified types to their corresponding C# representation."""
+    t = re.sub(r'\b(const|struct|enum|class)\b', '', cpp_type).strip()
+    is_core = t.startswith("FMOD::") and not t.startswith("FMOD::Studio::")
+    t = t.removeprefix("FMOD::Studio::").removeprefix("FMOD::")
+    res = map_c_type(t, callbacks, is_studio=is_studio, type_map=type_map)
+    if is_core and is_studio and not res.startswith("Fmod.") and res.replace("*", "").strip() in COLLIDING_CORE_STUDIO_TYPES:
+        res = "Fmod." + res
+    return res
+
+
 def expand_callback_to_fnptr(
     cb_name: str,
     callbacks: dict,
@@ -229,8 +368,7 @@ def expand_callback_to_fnptr(
 ) -> str:
     """Recursively expand a callback to an inline delegate* unmanaged[Cdecl]<...> function pointer."""
     current_visited = set(visited) if visited is not None else set()
-    if cb_name in current_visited or cb_name not in callbacks:
-        return "void*"
+    if cb_name in current_visited or cb_name not in callbacks: return "void*"
     next_visited = current_visited | {cb_name}
     cb = callbacks[cb_name]
 
@@ -240,12 +378,13 @@ def expand_callback_to_fnptr(
         t = t_norm.rstrip('*').strip()
         if t in callbacks:
             return f"{expand_callback_to_fnptr(t, callbacks, is_studio, studio_cs_names, type_map, next_visited)}{stars}"
-        cs = translate_type(raw_type, callbacks=None, is_studio=is_studio, type_map=type_map)
+        cs = map_c_type(raw_type, callbacks=None, is_studio=is_studio, type_map=type_map)
         return qualify_type_for_alias(cs, is_studio, studio_cs_names)
 
     pts = [_conv(p['type']) for p in cb['params']]
     ret_type = _conv(cb['return_type'])
     return f"delegate* unmanaged[Cdecl]<{', '.join(pts + [ret_type])}>"
+
 
 def format_callback_alias(
     cb_name: str,
@@ -257,63 +396,20 @@ def format_callback_alias(
     alias_override: str | None = None
 ) -> str:
     """Generate using type alias for an unmanaged function pointer callback."""
-    alias = alias_override or get_type_name(cb_name)
+    alias = alias_override or pascal_case(cb_name)
     fnptr = expand_callback_to_fnptr(cb_name, effective_callbacks, is_studio, studio_cs_names, type_map)
     return f"using unsafe {alias} = {fnptr};"
 
-def get_common_prefix(names: list[str]) -> str:
-    """Find common prefix among multiple string identifiers, ending at an underscore."""
-    if not names:
-        return ""
-    shortest = min(names, key=len)
-    for i, char in enumerate(shortest):
-        if any(other[i] != char for other in names):
-            prefix = shortest[:i]
-            break
-    else:
-        prefix = shortest
-    idx = prefix.rfind('_')
-    return prefix[:idx + 1] if idx != -1 else prefix
-
-def translate_enum_member(member_name: str, prefix: str) -> str:
-    """Translate an enum member name by stripping the common prefix and converting to PascalCase."""
-    name = member_name[len(prefix):] if prefix and member_name.startswith(prefix) else member_name
-    return pascal_case(name)
-
-def clean_header_comment(comment_text: str | None) -> str | None:
-    if not comment_text:
-        return None
-    lines = []
-    for line in comment_text.splitlines():
-        line = line.strip()
-        line = line.removeprefix("/*").removesuffix("*/").strip()
-        line = line.removeprefix("//").strip()
-        if line.startswith("*"):
-            if re.match(r'^\*+$', line):
-                continue
-            line = line[1:].strip()
-        if line and not re.match(r'^[=\*\-#\s\+]+$', line):
-            lines.append(line)
-    return "\n".join(lines) if lines else None
-
-def format_comment_as_regular(comment_text: str | None, indent_str: str = "    ") -> list[str]:
-    cleaned = clean_header_comment(comment_text)
-    if not cleaned:
-        return []
-    return ["", *[f"{indent_str}// {line}" for line in cleaned.split('\n')], ""]
-
-def parse_error_strings(errors_header_path: str) -> dict[str, str]:
-    path = Path(errors_header_path)
-    if not path.exists():
-        return {}
-    content = path.read_text(encoding='utf-8', errors='ignore')
-    return {m.group(1): m.group(2)
-            for m in re.finditer(r'case\s+(FMOD_ERR_\w+|FMOD_OK):\s*return\s*"(.*?)";', content)}
-
-def generate_cpp_method(class_name: str, method: dict, parsed_data: dict, is_studio: bool, effective_callbacks: dict | None = None, type_map: dict | None = None) -> list[str] | None:
+def generate_cpp_method(
+    class_name: str,
+    method: dict,
+    parsed_data: dict,
+    is_studio: bool,
+    effective_callbacks: dict | None = None,
+    type_map: dict | None = None
+) -> list[str] | None:
     """Generate C# wrapper methods for FMOD C++ objects that redirect calls to flat P/Invokes."""
-    if class_name == "ChannelControl" and method['is_static']:
-        return None
+    if class_name == "ChannelControl" and method['is_static']: return None
     method_name = pascal_case(method['name'])
     funcs = parsed_data['functions_by_name']
     chan_func = None
@@ -325,8 +421,7 @@ def generate_cpp_method(class_name: str, method: dict, parsed_data: dict, is_stu
     else:
         prefix = f"FMOD_Studio_{class_name}_" if is_studio else f"FMOD_{class_name}_"
         flat_func = funcs.get(f"{prefix}{method_name}".lower())
-    if not flat_func:
-        return None
+    if not flat_func: return None
         
     params_decl = []
     call_args = []
@@ -338,13 +433,12 @@ def generate_cpp_method(class_name: str, method: dict, parsed_data: dict, is_stu
         call_args.append("this")
         
     flat_params = flat_func.get('params', [])
-    if len(method['params']) + (0 if method['is_static'] else 1) != len(flat_params):
-        return None
+    if len(method['params']) + (0 if method['is_static'] else 1) != len(flat_params): return None
 
     for idx, p in enumerate(method['params']):
-        p_name = translate_param_name(p['name'])
+        p_name = format_param(p['name'])
         p_type = p['type']
-        cs_type = translate_type_cpp(p_type, callbacks, is_studio=is_studio, type_map=type_map)
+        cs_type = map_cpp_type(p_type, callbacks, is_studio=is_studio, type_map=type_map)
 
         flat_idx = idx if method['is_static'] else idx + 1
         flat_p_type = flat_params[flat_idx]['type'].strip() if flat_idx < len(flat_params) else ""
@@ -379,11 +473,9 @@ def generate_cpp_method(class_name: str, method: dict, parsed_data: dict, is_stu
         params_decl.append("ChannelControlType controlType = ChannelControlType.Channel")
 
     modifier = "public static" if method['is_static'] else "public"
-    ret_type = translate_type_cpp(method['return_type'], callbacks, is_studio=is_studio, type_map=type_map)
+    ret_type = map_cpp_type(method['return_type'], callbacks, is_studio=is_studio, type_map=type_map)
     
-    lines = []
-    if method['comment'] and (cleaned := clean_header_comment(method['comment'])):
-        lines += ["", *[f"        // {cl}" for cl in cleaned.split('\n')], ""]
+    lines = format_comment(method['comment'], "        ")
             
     lines += [
         f"        {modifier} {ret_type} {method_name}({', '.join(params_decl)})",
@@ -421,131 +513,91 @@ def generate_cpp_method(class_name: str, method: dict, parsed_data: dict, is_stu
     lines.append("        }")
     return lines
 
-# ---------------------------------------------------------------------------
-# Shared helpers used by generate_bindings
-# ---------------------------------------------------------------------------
+# shims to support both 2.03 and 2.04
 
-def _tuint_prefix(tuint: str) -> str:
-    """Return the define-prefix for a typedef-uint enum name."""
-    return tuint[:-5] if tuint.endswith("FLAGS") else tuint[:-4] if tuint.endswith("TYPE") else tuint
+_DSP_COMPAT_204_NEWER = """
+        // Backward compatibility with FMOD < 2.04
+        public Result SetChannelFormat(ChannelMask channelMask, int numChannels, SpeakerMode sourceSpeakerMode) {
+            return SetInputChannelFormat(numChannels, sourceSpeakerMode);
+        }
 
-def get_matching_defines(tuint: str, parsed_data: dict) -> list[tuple[str, str]]:
-    """Return [(name, value)] for every #define that belongs to *tuint*."""
-    if tuint in parsed_data.get('typedef_uint_grouped_defines', {}):
-        return parsed_data['typedef_uint_grouped_defines'][tuint]
-    prefix = _tuint_prefix(tuint).rstrip("_") + "_"
-    return [
-        (d, v) for d, v in parsed_data['defines'].items()
-        if d.startswith(prefix)
-    ]
+        public Result GetChannelFormat(ChannelMask *channelMask, int *numChannels, SpeakerMode *sourceSpeakerMode) {
+            if (channelMask != null) *channelMask = ChannelMask.Stereo;
+            return GetInputChannelFormat(numChannels, sourceSpeakerMode);
+        }
 
-def _is_enclosed_in_parens(s: str) -> bool:
-    if not (s.startswith("(") and s.endswith(")")):
-        return False
-    depth = 0
-    for ch in s[:-1]:
-        if ch == "(":
-            depth += 1
-        elif ch == ")":
-            depth -= 1
-            if depth == 0:
-                return False
-    return depth == 1
+        public Result GetOutputChannelFormat(ChannelMask inMask, int inChannels, SpeakerMode inSpeakerMode,
+                                             ChannelMask *outMask, int *outChannels, SpeakerMode *outSpeakerMode) {
+            if (outMask != null) *outMask = ChannelMask.Stereo;
+            return GetOutputChannelFormat(inChannels, inSpeakerMode, outChannels, outSpeakerMode);
+        }
 
-def safe_eval_expr(expr_str: str, defines: dict[str, str], visited: set[str] | None = None) -> int | None:
-    current_visited = set(visited) if visited is not None else set()
-    s = expr_str.strip()
-    while _is_enclosed_in_parens(s):
-        s = s[1:-1].strip()
+        public Result GetInfo(sbyte *name, uint *version, int *channels, int *configWidth, int *configHeight) {
+            if (configWidth != null) *configWidth = 0;
+            if (configHeight != null) *configHeight = 0;
+            DspMode mode;
+            return GetInfo(name, version, channels, &mode);
+        }
 
-    # Strip C casts: (int), (unsigned int), (FMOD_...)
-    s = re.sub(
-        r'\(\s*(?:unsigned\s+int|unsigned\s+short|unsigned\s+long\s+long|unsigned\s+long|long\s+long|long|int|FMOD_\w+)\s*\)(?=\s*\S)',
-        '', s
-    )
-    # Strip integer suffixes (ULL, LL, UL, U, L)
-    s = re.sub(r'\b(0x[0-9a-fA-F]+|\d+)[uUlL]+\b', r'\1', s)
-    
-    try:
-        return int(s, 0)
-    except ValueError:
-        pass
+        public Result ShowConfigDialog(void *hwnd, bool show) {
+            return Result.ErrUnsupported;
+        }"""
 
-    def _sub_define(m: re.Match) -> str:
-        k = m.group(0)
-        if k in defines and k not in current_visited:
-            sub_val = safe_eval_expr(defines[k], defines, current_visited | {k})
-            if sub_val is not None:
-                return str(sub_val)
-        return k
+_DSP_COMPAT_204_OLDER = """
+        // Forward compatibility with FMOD >= 2.04
+        public Result SetInputChannelFormat(int inChannels, SpeakerMode inMode) {
+            return SetChannelFormat(ChannelMask.Stereo, inChannels, inMode);
+        }
 
-    s_sub = re.sub(r'\b[A-Za-z_][A-Za-z0-9_]*\b', _sub_define, s)
-    
-    try:
-        tree = ast.parse(s_sub, mode='eval')
-        def _eval_node(node):
-            if isinstance(node, ast.Expression):
-                return _eval_node(node.body)
-            elif isinstance(node, ast.Constant) and isinstance(node.value, int):
-                return node.value
-            elif isinstance(node, ast.UnaryOp):
-                operand = _eval_node(node.operand)
-                if isinstance(node.op, ast.UAdd): return +operand
-                if isinstance(node.op, ast.USub): return -operand
-                if isinstance(node.op, ast.Invert): return ~operand
-            elif isinstance(node, ast.BinOp):
-                left = _eval_node(node.left)
-                right = _eval_node(node.right)
-                if isinstance(node.op, ast.Add): return left + right
-                if isinstance(node.op, ast.Sub): return left - right
-                if isinstance(node.op, ast.Mult): return left * right
-                if isinstance(node.op, ast.FloorDiv): return left // right
-                if isinstance(node.op, ast.LShift): return left << right
-                if isinstance(node.op, ast.RShift): return left >> right
-                if isinstance(node.op, ast.BitOr): return left | right
-                if isinstance(node.op, ast.BitAnd): return left & right
-                if isinstance(node.op, ast.BitXor): return left ^ right
-            raise ValueError(f"Unsupported AST node: {type(node)}")
-        return _eval_node(tree)
-    except Exception:
-        return None
+        public Result GetInputChannelFormat(int *inChannels, SpeakerMode *inMode) {
+            ChannelMask mask;
+            return GetChannelFormat(&mask, inChannels, inMode);
+        }
 
-def resolve_constant(val_str: str, defines: dict[str, str], visited: set[str] | None = None) -> int:
-    """Resolve a C constant string (possibly a named define) to an integer."""
-    res = safe_eval_expr(val_str, defines, visited)
-    return res if res is not None else 1
+        public Result GetOutputChannelFormat(int inChannels, SpeakerMode inMode, int *outChannels, SpeakerMode *outMode) {
+            ChannelMask outMask;
+            return GetOutputChannelFormat(ChannelMask.Stereo, inChannels, inMode, &outMask, outChannels, outMode);
+        }"""
 
-def clean_define_value(
-    raw_val: str,
-    parsed_data: dict,
-    c_prefix: str,
-    matching_define_names: set[str],
-    enum_member_map: dict[str, str] | None = None
-) -> str:
-    """Strip C casts and replace known define names with their C# equivalents."""
-    val = raw_val.strip()
-    while _is_enclosed_in_parens(val):
-        val = val[1:-1].strip()
-    val = re.sub(
-        r'\(\s*(?:unsigned\s+int|unsigned\s+short|unsigned\s+long\s+long|unsigned\s+long|long\s+long|long|int|FMOD_\w+)\s*\)(?=\s*\S)',
-        '', val
-    )
-    val = re.sub(r'\b(0x[0-9a-fA-F]+|\d+)(?:ULL|LLU|UL|LU|LL|U|L)\b', r'\1', val, flags=re.IGNORECASE).strip()
-    while _is_enclosed_in_parens(val):
-        val = val[1:-1].strip()
+_EVENT_DESC_COMPAT = """
+        // Forward compatibility with FMOD >= 2.04
+        public Result GetMinMaxDistance(float *min, float *max, bool includeOverrides) {
+            return GetMinMaxDistance(min, max);
+        }"""
 
-    defines = parsed_data.get('defines', {})
-    def _replace_ident(match: re.Match) -> str:
-        k = match.group(0)
-        if k in matching_define_names:
-            return translate_enum_member(k, c_prefix)
-        if enum_member_map and k in enum_member_map:
-            return enum_member_map[k]
-        if k in defines:
-            return pascal_case(k)
-        return k
+_CHANNEL_CONTROL_OPS = """
+        public static implicit operator ChannelControl(Channel channel) => new ChannelControl(channel.Handle);
+        public static implicit operator ChannelControl(ChannelGroup group) => new ChannelControl(group.Handle);
+        public static implicit operator Channel(ChannelControl control) => new Channel(control.Handle);
+        public static implicit operator ChannelGroup(ChannelControl control) => new ChannelGroup(control.Handle);"""
 
-    return re.sub(r'\b[A-Za-z_][A-Za-z0-9_]*\b', _replace_ident, val)
+
+def _format_define_const(clean_val: str, dname_types: dict[str, str]) -> tuple[str, str]:
+    """Return (cs_type, formatted_value) for a C #define constant."""
+    if '"' in clean_val: return "string", clean_val
+    if "0x" in clean_val.lower():
+        is_64 = any(len(h.lstrip("0") or "0") > 8 for h in re.findall(r'0x([0-9a-fA-F]+)', clean_val))
+        c_type = "ulong" if is_64 else "uint"
+        if is_64:
+            clean_val = re.sub(
+                r'\b(0x[0-9a-fA-F]+)(?![uUlL])\b',
+                lambda m: m.group(1) + 'UL' if len(m.group(1)[2:].lstrip('0') or '0') > 8 else m.group(1),
+                clean_val
+            )
+    elif "." in clean_val and "f" in clean_val.lower():
+        c_type = "float"
+    else:
+        c_type = next(
+            (dname_types[k] for k in sorted(dname_types, key=len, reverse=True) if re.search(rf'\b{re.escape(k)}\b', clean_val)),
+            "int"
+        )
+
+    if c_type == "float" and "." in clean_val and not clean_val.lower().endswith("f"):
+        clean_val += "f"
+    elif clean_val.startswith("~") and c_type in ("uint", "ulong"):
+        clean_val = f"unchecked(({c_type})({clean_val}))"
+    return c_type, clean_val
+
 
 def generate_bindings(
     parsed_data: dict,
@@ -554,6 +606,8 @@ def generate_bindings(
     extra_callbacks: dict[str, dict] | None = None,
     type_map: dict | None = None
 ) -> str:
+    if not FMOD_HANDLE_TYPES:
+        init_type_sets(parsed_data, parsed_data)
     active_type_map = dict(type_map if type_map is not None else TYPE_MAP)
     effective_callbacks = dict(parsed_data.get('callbacks', {}))
     if extra_callbacks:
@@ -566,19 +620,18 @@ def generate_bindings(
 
     enum_member_map: dict[str, str] = {}
     for tuint in parsed_data.get('typedef_uints', []):
-        if tuint not in enums_to_generate:
-            continue
-        cs_enum_name = get_type_name(tuint)
+        if tuint not in enums_to_generate: continue
+        cs_enum_name = pascal_case(tuint)
         mdefines = get_matching_defines(tuint, parsed_data)
         c_pfx = get_common_prefix([md[0] for md in mdefines])
         for dname, _ in mdefines:
-            enum_member_map[dname] = f"{cs_enum_name}.{translate_enum_member(dname, c_pfx)}"
+            enum_member_map[dname] = f"{cs_enum_name}.{format_enum_member(dname, c_pfx)}"
 
     typedef_types = parsed_data['typedef_uint_types']
     for tuint in parsed_data.get('typedef_uints', []):
         if tuint not in enums_to_generate:
             raw_type = typedef_types.get(tuint, "uint")
-            active_type_map[tuint] = translate_type(raw_type, effective_callbacks, is_studio=is_studio, type_map=active_type_map)
+            active_type_map[tuint] = map_c_type(raw_type, effective_callbacks, is_studio=is_studio, type_map=active_type_map)
 
     for alias, csharp_type in parsed_data.get('typedef_aliases', {}).items():
         if alias not in enums_to_generate:
@@ -587,7 +640,7 @@ def generate_bindings(
                 if cleaned_target.startswith(kw):
                     cleaned_target = cleaned_target[len(kw):].strip()
             if cleaned_target != alias:
-                active_type_map[alias] = translate_type(cleaned_target, effective_callbacks, is_studio=is_studio, type_map=active_type_map)
+                active_type_map[alias] = map_c_type(cleaned_target, effective_callbacks, is_studio=is_studio, type_map=active_type_map)
 
     body_lines = []
     
@@ -595,8 +648,7 @@ def generate_bindings(
     dname_types = {}
     
     for tuint in parsed_data['typedef_uints']:
-        if tuint not in enums_to_generate:
-            continue
+        if tuint not in enums_to_generate: continue
         for dname, _ in get_matching_defines(tuint, parsed_data):
             used_defines.add(dname)
 
@@ -609,72 +661,35 @@ def generate_bindings(
                 if dname in used_defines or "(" in dname:
                     continue
                 cs_dname = pascal_case(dname)
-                clean_val = clean_define_value(dval, parsed_data, "", set(), enum_member_map=enum_member_map)
-                is_array = False
-                elem_type = "float"
+                clean_val = format_macro_expr(dval, parsed_data, "", set(), enum_member_map=enum_member_map)
+                body_lines.extend(format_comment(decl.get('comment'), "    "))
                 if clean_val.startswith("{") and clean_val.endswith("}"):
-                    is_array = True
                     items = [i.strip() for i in clean_val[1:-1].strip().split(',')]
                     inner = ", ".join(
                         (i + "f" if "." in i and not i.endswith(("f", "F")) else i) for i in items
                     )
-                
-                comment_lines = format_comment_as_regular(decl.get('comment'), "    ")
-                if comment_lines:
-                    body_lines.extend(comment_lines)
-
-                if is_array:
-                    body_lines.append(f"    public static readonly {elem_type}[] {cs_dname} = [ {inner} ];")
+                    body_lines.append(f"    public static readonly float[] {cs_dname} = [ {inner} ];")
                 else:
-                    const_type = "int"
-                    if '"' in clean_val:
-                        const_type = "string"
-                    elif "0x" in clean_val.lower():
-                        hex_tokens = re.findall(r'0x([0-9a-fA-F]+)', clean_val)
-                        if any(len(h.lstrip("0") or "0") > 8 for h in hex_tokens):
-                            const_type = "ulong"
-                            clean_val = re.sub(
-                                r'\b(0x[0-9a-fA-F]+)(?![uUlL])\b',
-                                lambda m: m.group(1) + 'UL' if len(m.group(1)[2:].lstrip('0') or '0') > 8 else m.group(1),
-                                clean_val
-                            )
-                        else:
-                            const_type = "uint"
-                    elif "f" in clean_val.lower() and "." in clean_val:
-                        const_type = "float"
-                    else:
-                        for known_name in sorted(dname_types.keys(), key=len, reverse=True):
-                            if re.search(r'\b' + re.escape(known_name) + r'\b', clean_val):
-                                const_type = dname_types[known_name]
-                                break
+                    const_type, clean_val = _format_define_const(clean_val, dname_types)
                     dname_types[cs_dname] = const_type
-                    if const_type == "float" and not clean_val.endswith("f") and not clean_val.endswith("F") and "." in clean_val:
-                        clean_val += "f"
-                    elif clean_val.startswith("~"):
-                        if const_type == "uint":
-                            clean_val = f"unchecked((uint)({clean_val}))"
-                        elif const_type == "ulong":
-                            clean_val = f"unchecked((ulong)({clean_val}))"
                     body_lines.append(f"    public const {const_type} {cs_dname} = {clean_val};")
 
             case 'handle':
                 handle = decl['name']
-                if handle in parsed_data['structs']:
-                    continue
-                cs_handle_name = get_type_name(handle)
-                body_lines.extend(format_comment_as_regular(decl.get('comment'), "    "))
+                if handle in parsed_data['structs']: continue
+                cs_handle_name = pascal_case(handle)
+                body_lines.extend(format_comment(decl.get('comment'), "    "))
 
-                body_lines += [
-                    f"    public readonly unsafe partial struct {cs_handle_name} : IEquatable<{cs_handle_name}>",
-                    "    {",
-                    "        public readonly void* Handle;",
-                    f"        public {cs_handle_name}(void* handle) => Handle = handle;",
-                    f"        public bool Equals({cs_handle_name} other) => Handle == other.Handle;",
-                    f"        public override bool Equals(object? obj) => obj is {cs_handle_name} other && Equals(other);",
-                    "        public override int GetHashCode() => ((IntPtr)Handle).GetHashCode();",
-                    f"        public static bool operator ==({cs_handle_name} left, {cs_handle_name} right) => left.Handle == right.Handle;",
-                    f"        public static bool operator !=({cs_handle_name} left, {cs_handle_name} right) => left.Handle != right.Handle;"
-                ]
+                body_lines.append(f"""\
+    public readonly unsafe partial struct {cs_handle_name} : IEquatable<{cs_handle_name}>
+    {{
+        public readonly void* Handle;
+        public {cs_handle_name}(void* handle) => Handle = handle;
+        public bool Equals({cs_handle_name} other) => Handle == other.Handle;
+        public override bool Equals(object? obj) => obj is {cs_handle_name} other && Equals(other);
+        public override int GetHashCode() => ((IntPtr)Handle).GetHashCode();
+        public static bool operator ==({cs_handle_name} left, {cs_handle_name} right) => left.Handle == right.Handle;
+        public static bool operator !=({cs_handle_name} left, {cs_handle_name} right) => left.Handle != right.Handle;""")
                 
                 classes = parsed_data['classes_by_name']
                 if cls := classes.get(cs_handle_name.lower()):
@@ -690,88 +705,29 @@ def generate_bindings(
                 
                 if cs_handle_name == "Dsp":
                     is_204_or_newer = "fmod_dsp_setinputchannelformat" in parsed_data.get('functions_by_name', {})
-                    if is_204_or_newer:
-                        body_lines += [
-                            "",
-                            "        // Backward compatibility with FMOD < 2.04",
-                            "        public Result SetChannelFormat(ChannelMask channelMask, int numChannels, SpeakerMode sourceSpeakerMode) {",
-                            "            return SetInputChannelFormat(numChannels, sourceSpeakerMode);",
-                            "        }",
-                            "",
-                            "        public Result GetChannelFormat(ChannelMask *channelMask, int *numChannels, SpeakerMode *sourceSpeakerMode) {",
-                            "            if (channelMask != null) *channelMask = ChannelMask.Stereo;",
-                            "            return GetInputChannelFormat(numChannels, sourceSpeakerMode);",
-                            "        }",
-                            "",
-                            "        public Result GetOutputChannelFormat(ChannelMask inMask, int inChannels, SpeakerMode inSpeakerMode,",
-                            "                                             ChannelMask *outMask, int *outChannels, SpeakerMode *outSpeakerMode) {",
-                            "            if (outMask != null) *outMask = ChannelMask.Stereo;",
-                            "            return GetOutputChannelFormat(inChannels, inSpeakerMode, outChannels, outSpeakerMode);",
-                            "        }",
-                            "",
-                            "        public Result GetInfo(sbyte *name, uint *version, int *channels, int *configWidth, int *configHeight) {",
-                            "            if (configWidth != null) *configWidth = 0;",
-                            "            if (configHeight != null) *configHeight = 0;",
-                            "            DspMode mode;",
-                            "            return GetInfo(name, version, channels, &mode);",
-                            "        }",
-                            "",
-                            "        public Result ShowConfigDialog(void *hwnd, bool show) {",
-                            "            return Result.ErrUnsupported;",
-                            "        }",
-                        ]
-                    else:
-                        body_lines += [
-                            "",
-                            "        // Forward compatibility with FMOD >= 2.04",
-                            "        public Result SetInputChannelFormat(int inChannels, SpeakerMode inMode) {",
-                            "            return SetChannelFormat(ChannelMask.Stereo, inChannels, inMode);",
-                            "        }",
-                            "",
-                            "        public Result GetInputChannelFormat(int *inChannels, SpeakerMode *inMode) {",
-                            "            ChannelMask mask;",
-                            "            return GetChannelFormat(&mask, inChannels, inMode);",
-                            "        }",
-                            "",
-                            "        public Result GetOutputChannelFormat(int inChannels, SpeakerMode inMode, int *outChannels, SpeakerMode *outMode) {",
-                            "            ChannelMask outMask;",
-                            "            return GetOutputChannelFormat(ChannelMask.Stereo, inChannels, inMode, &outMask, outChannels, outMode);",
-                            "        }",
-                        ]
+                    body_lines.append(_DSP_COMPAT_204_NEWER if is_204_or_newer else _DSP_COMPAT_204_OLDER)
 
                 if cs_handle_name == "EventDescription":
                     func_get_min_max = parsed_data.get('functions_by_name', {}).get('fmod_studio_eventdescription_getminmaxdistance')
                     if func_get_min_max and len(func_get_min_max.get('params', [])) <= 3:
-                        body_lines += [
-                            "",
-                            "        // Forward compatibility with FMOD >= 2.04",
-                            "        public Result GetMinMaxDistance(float *min, float *max, bool includeOverrides) {",
-                            "            return GetMinMaxDistance(min, max);",
-                            "        }",
-                        ]
+                        body_lines.append(_EVENT_DESC_COMPAT)
 
                 if cs_handle_name == "ChannelControl":
-                    body_lines += [
-                        "",
-                        "        public static implicit operator ChannelControl(Channel channel) => new ChannelControl(channel.Handle);",
-                        "        public static implicit operator ChannelControl(ChannelGroup group) => new ChannelControl(group.Handle);",
-                        "        public static implicit operator Channel(ChannelControl control) => new Channel(control.Handle);",
-                        "        public static implicit operator ChannelGroup(ChannelControl control) => new ChannelGroup(control.Handle);"
-                    ]
+                    body_lines.append(_CHANNEL_CONTROL_OPS)
                     
                 body_lines += ["    }", ""]
 
             case 'enum':
                 enum_name, fields = decl['data']
-                cs_enum_name = get_type_name(enum_name)
-                body_lines.extend(format_comment_as_regular(decl.get('comment'), "    "))
+                cs_enum_name = pascal_case(enum_name)
+                body_lines.extend(format_comment(decl.get('comment'), "    "))
 
                 f_names = [f[0] for f in fields]
                 prefix = get_common_prefix(f_names)
                 body_lines.append(f"    public enum {cs_enum_name} : int")
                 body_lines.append("    {")
                 for fname, fval in fields:
-                    cs_fname = translate_enum_member(fname, prefix)
+                    cs_fname = format_enum_member(fname, prefix)
 
                     suffix = f" = {fval}," if fval is not None else ","
                     body_lines += [f"        {cs_fname}{suffix}", ""]
@@ -781,13 +737,13 @@ def generate_bindings(
                 tuint = decl['name']
                 if tuint not in enums_to_generate:
                     continue
-                cs_enum_name = get_type_name(tuint)
+                cs_enum_name = pascal_case(tuint)
                 matching_defines = get_matching_defines(tuint, parsed_data)
                 if matching_defines:
-                    body_lines.extend(format_comment_as_regular(decl.get('comment'), "    "))
+                    body_lines.extend(format_comment(decl.get('comment'), "    "))
 
                     raw_type = decl['data'][1]
-                    underlying_csharp = translate_type(raw_type, effective_callbacks, is_studio=is_studio, type_map=active_type_map)
+                    underlying_csharp = map_c_type(raw_type, effective_callbacks, is_studio=is_studio, type_map=active_type_map)
                     is_flags = any(w in tuint.upper() for w in ("FLAGS", "MASK", "MODE", "AFFINITY", "MEMORY_TYPE", "CALLBACK_TYPE", "DRIVER_STATE", "TIMEUNIT"))
                     if is_flags:
                         body_lines.append("    [Flags]")
@@ -799,108 +755,75 @@ def generate_bindings(
                     c_prefix = get_common_prefix(d_names)
                     md_name_set = set(d_names)
                     for dname, dval in matching_defines:
-                        cs_dname = translate_enum_member(dname, c_prefix)
-                        clean_val = clean_define_value(dval, parsed_data, c_prefix, md_name_set, enum_member_map=enum_member_map)
+                        cs_dname = format_enum_member(dname, c_prefix)
+                        clean_val = format_macro_expr(dval, parsed_data, c_prefix, md_name_set, enum_member_map=enum_member_map)
                         if underlying_csharp in ("uint", "ulong", "ushort", "byte"):
                             if clean_val.startswith("~") or clean_val.startswith("-"):
                                 clean_val = f"unchecked(({underlying_csharp})({clean_val}))"
-                        def_comment = parsed_data['define_comments'].get(dname)
-                        if def_comment:
-                            cleaned = clean_header_comment(def_comment)
-                            field_doc = ("\n".join(f"        // {line.strip()}" for line in cleaned.split('\n')) + "\n") if cleaned else ""
-                            if field_doc:
-                                body_lines.append(field_doc.rstrip())
+                        if comm := format_comment(parsed_data['define_comments'].get(dname), "        ", pad=False):
+                            body_lines.extend(comm)
                         body_lines += [f"        {cs_dname} = {clean_val},", ""]
                     body_lines += ["    }", ""]
 
             case 'struct':
                 struct_name, fields = decl['data']
-                cs_struct_name = get_type_name(struct_name)
-                body_lines.extend(format_comment_as_regular(decl.get('comment'), "    "))
+                cs_struct_name = pascal_case(struct_name)
+                body_lines.extend(format_comment(decl.get('comment'), "    "))
 
-                def emit_field(fld: dict, indent: str) -> list[str]:
-                    f_type = translate_type(fld['type'], effective_callbacks, is_studio=is_studio, type_map=active_type_map)
-                    f_name = pascal_case(fld['name'])
-                    if arr := fld.get('array_size'):
-                        size = resolve_constant(arr, parsed_data['defines'])
-                        if f_type in ("byte", "sbyte", "char", "short", "ushort", "int", "uint", "long", "ulong", "float", "double", "bool"):
-                            return [f"{indent}public fixed {f_type} {f_name}[{size}];"]
-                        return [f"{indent}// Array of {size} elements"] + [
-                            f"{indent}public {f_type} {f_name}_{idx};" for idx in range(size)
-                        ]
-                    return [f"{indent}public {f_type} {f_name};"]
-
-                def emit_union(fld: dict, parent_name: str, indent: str) -> list[str]:
-                    raw_name = fld.get('name')
-                    u_suffix = pascal_case(raw_name) if raw_name and raw_name != "union_value" else "Union"
-                    u_type_name = f"{parent_name}{u_suffix}"
-                    lines = [
-                        f"{indent}[StructLayout(LayoutKind.Explicit)]",
-                        f"{indent}public struct {u_type_name}",
-                        f"{indent}{{"
-                    ]
-                    for uf in fld.get('fields', []):
-                        uf_type = translate_type(uf['type'], effective_callbacks, is_studio=is_studio, type_map=active_type_map)
-                        uf_name = pascal_case(uf['name'])
-                        lines += [
-                            f"{indent}    [FieldOffset(0)]",
-                            f"{indent}    public {uf_type} {uf_name};"
-                        ]
-                    lines += [
-                        f"{indent}}}",
-                        "",
-                        f"{indent}public {u_type_name} {u_suffix};"
-                    ]
+                def emit_container(name: str, fields: list[dict], kind: str = 'struct', indent: str = "    ") -> list[str]:
+                    is_union = kind == 'union'
+                    layout = "[StructLayout(LayoutKind.Explicit)]" if is_union else "[StructLayout(LayoutKind.Sequential, CharSet = CharSet.Ansi)]"
+                    partial = "unsafe partial " if indent == "    " else ""
+                    lines = [f"{indent}{layout}", f"{indent}public {partial}struct {name}", f"{indent}{{"]
+                    f_ind = indent + "    "
+                    for idx, f in enumerate(fields):
+                        if idx > 0 and not is_union:
+                            lines.append("")
+                        f_kind = f.get('kind', 'field')
+                        if f_kind in ('union', 'struct'):
+                            raw_n = f.get('name')
+                            sfx = "Union" if (f_kind == 'union' and (not raw_n or raw_n == 'union_value')) else pascal_case(raw_n)
+                            sub_name = f"{name}{sfx}"
+                            lines.extend(emit_container(sub_name, f.get('fields', []), f_kind, f_ind))
+                            lines += ["", f"{f_ind}public {sub_name} {sfx};"]
+                        else:
+                            f_type = map_c_type(f['type'], effective_callbacks, is_studio=is_studio, type_map=active_type_map)
+                            f_name = pascal_case(f['name'])
+                            if is_union:
+                                lines.append(f"{f_ind}[FieldOffset(0)]")
+                            if arr := f.get('array_size'):
+                                sz = resolve_constant(arr, parsed_data['defines'])
+                                if f_type in FIXED_BUFFER_PRIMITIVES:
+                                    lines.append(f"{f_ind}public fixed {f_type} {f_name}[{sz}];")
+                                else:
+                                    lines.append(f"{f_ind}// Array of {sz} elements")
+                                    for i in range(sz):
+                                        lines.append(f"{f_ind}public {f_type} {f_name}_{i};")
+                            else:
+                                lines.append(f"{f_ind}public {f_type} {f_name};")
+                    lines.append(f"{indent}}}")
                     return lines
 
-                body_lines += [
-                    "    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Ansi)]",
-                    f"    public unsafe partial struct {cs_struct_name}",
-                    "    {"
-                ]
-                for i, f in enumerate(fields):
-                    if f['kind'] == 'union':
-                        body_lines.extend(emit_union(f, cs_struct_name, "        "))
-                    elif f['kind'] == 'struct':
-                        nested_struct_name = f"{cs_struct_name}{pascal_case(f['name'])}"
-                        body_lines += [
-                            "        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Ansi)]",
-                            f"        public struct {nested_struct_name}",
-                            "        {"
-                        ]
-                        for nf in f['fields']:
-                            if nf.get('kind') == 'union':
-                                body_lines.extend(emit_union(nf, nested_struct_name, "            "))
-                            else:
-                                body_lines.extend(emit_field(nf, "            "))
-                        body_lines += [
-                            "        }",
-                            "",
-                            f"        public {nested_struct_name} {pascal_case(f['name'])};"
-                        ]
-                    else:
-                        body_lines.extend(emit_field(f, "        "))
-                    if i < len(fields) - 1:
-                        body_lines.append("")
-                body_lines += ["    }", ""]
+                body_lines.extend(emit_container(cs_struct_name, fields))
+                body_lines.append("")
 
             case 'function':
                 func = decl['data']
                 c_name = func['name']
                 csharp_func_name = pascal_case(c_name)
-                ret_type = translate_type(func['return_type'], effective_callbacks, is_studio=is_studio, type_map=active_type_map)
+                ret_type = map_c_type(func['return_type'], effective_callbacks, is_studio=is_studio, type_map=active_type_map)
                 params_list = []
                 for p in func['params']:
-                    p_name = translate_param_name(p['name'])
+                    p_name = format_param(p['name'])
                     if p['type'].strip() == "bool":
                         params_list.append(f"[MarshalAs(UnmanagedType.I1)] bool {p_name}")
                     else:
-                        p_type_cs = translate_type(p['type'], effective_callbacks, is_studio=is_studio, type_map=active_type_map)
+                        p_type_cs = map_c_type(p['type'], effective_callbacks, is_studio=is_studio, type_map=active_type_map)
                         params_list.append(f"{p_type_cs} {p_name}")
                 params_str = ", ".join(params_list)
                 entry_point = get_entry_point(c_name, is_studio)
                 
-                comment_lines = format_comment_as_regular(decl.get('comment'), "    ")
+                comment_lines = format_comment(decl.get('comment'), "    ")
                 if comment_lines:
                     body_lines.extend(comment_lines)
                 ret_type_decl = "[return: MarshalAs(UnmanagedType.I1)] bool" if func['return_type'].strip() == "bool" else ret_type
@@ -912,20 +835,23 @@ def generate_bindings(
                 ]
 
     if not is_studio and error_strings:
-        body_lines += [
-            "    /// <summary>",
-            "    ///     Helper method to return the English explanation of FMOD error codes.",
-            "    /// </summary>",
-            "    public static string ErrorString(Result errcode)",
-            "    {",
-            "        return errcode switch",
-            "        {",
-            *[f'            Result.{translate_enum_member(code, "FMOD_")} => "{text}",' for code, text in error_strings.items()],
-            '            _ => $"Unknown error ({errcode})"',
-            "        };",
-            "    }",
-            ""
-        ]
+        cases = "\n".join(
+            f'            Result.{format_enum_member(code, "FMOD_")} => "{text}",'
+            for code, text in error_strings.items()
+        )
+        body_lines.append(f"""\
+    /// <summary>
+    ///     Helper method to return the English explanation of FMOD error codes.
+    /// </summary>
+    public static string ErrorString(Result errcode)
+    {{
+        return errcode switch
+        {{
+{cases}
+            _ => $"Unknown error ({{errcode}})"
+        }};
+    }}""")
+        body_lines.append("")
 
     # Flatten multi-line strings and collapse consecutive blank lines
     cleaned_body = []
@@ -935,76 +861,62 @@ def generate_bindings(
         cleaned_body.append(line)
 
     alias_lines = []
+    used_cb_names = set(parsed_data.get('callbacks', {}).keys())
+    studio_cs_names = set()
+
     if is_studio:
-        studio_type_names = set(parsed_data.get('handles', [])) | set(parsed_data.get('enums', {}).keys()) | set(parsed_data.get('structs', {}).keys()) | enums_to_generate
-        studio_cs_names = {get_type_name(t) for t in studio_type_names}
-        used_cb_names = set(parsed_data.get('callbacks', {}).keys())
+        studio_type_names = (
+            set(parsed_data.get('handles', []))
+            | set(parsed_data.get('enums', {}).keys())
+            | set(parsed_data.get('structs', {}).keys())
+            | enums_to_generate
+        )
+        studio_cs_names = {pascal_case(t) for t in studio_type_names}
 
-        def _check_cb_type(raw_type: str):
-            clean_type = re.sub(r'\b(const|struct|enum|class)\b', '', raw_type)
-            clean_type = re.sub(r'[* ]', '', clean_type)
-            if clean_type in effective_callbacks:
-                used_cb_names.add(clean_type)
+        def _extract_cb(raw_type: str) -> str:
+            t = re.sub(r'\b(const|struct|enum|class)\b|[* ]', '', raw_type)
+            return t if t in effective_callbacks else ""
 
-        def _scan_field_callbacks(field_list):
-            for f in field_list:
+        def _scan_fields(fields: list[dict]) -> None:
+            for f in fields:
                 if f.get('kind') in ('union', 'struct'):
-                    _scan_field_callbacks(f.get('fields', []))
-                else:
-                    _check_cb_type(f.get('type', ''))
+                    _scan_fields(f.get('fields', []))
+                elif cb := _extract_cb(f.get('type', '')):
+                    used_cb_names.add(cb)
 
-        for s_data in parsed_data.get('structs', {}).values():
-            _scan_field_callbacks(s_data)
-        for f_data in parsed_data.get('functions', []):
-            for p in f_data.get('params', []):
-                _check_cb_type(p.get('type', ''))
-        for cls_data in parsed_data.get('classes', {}).values():
-            for m in cls_data.get('methods', []):
-                for p in m.get('params', []):
-                    _check_cb_type(p.get('type', ''))
+        for s_fields in parsed_data.get('structs', {}).values():
+            _scan_fields(s_fields)
+        for fn in parsed_data.get('functions', []):
+            used_cb_names.update(filter(None, (_extract_cb(p['type']) for p in fn.get('params', []))))
+        for cls in parsed_data.get('classes', {}).values():
+            for m in cls.get('methods', []):
+                used_cb_names.update(filter(None, (_extract_cb(p['type']) for p in m.get('params', []))))
 
-        added = True
-        while added:
-            added = False
-            for cb_name in list(used_cb_names):
-                cb_def = effective_callbacks.get(cb_name)
-                if cb_def:
-                    for p in cb_def.get('params', []):
-                        clean_type = re.sub(r'\b(const|struct|enum|class)\b', '', p.get('type', ''))
-                        clean_type = re.sub(r'[* ]', '', clean_type)
-                        if clean_type in effective_callbacks and clean_type not in used_cb_names:
-                            used_cb_names.add(clean_type)
-                            added = True
-                    ret_clean = re.sub(r'\b(const|struct|enum|class)\b', '', cb_def.get('return_type', ''))
-                    ret_clean = re.sub(r'[* ]', '', ret_clean)
-                    if ret_clean in effective_callbacks and ret_clean not in used_cb_names:
-                        used_cb_names.add(ret_clean)
-                        added = True
+        # BFS for transitive callbacks
+        queue = list(used_cb_names)
+        while queue:
+            cb_def = effective_callbacks.get(queue.pop(), {})
+            types_to_check = [p.get('type', '') for p in cb_def.get('params', [])] + [cb_def.get('return_type', '')]
+            for raw_t in types_to_check:
+                if (cb := _extract_cb(raw_t)) and cb not in used_cb_names:
+                    used_cb_names.add(cb)
+                    queue.append(cb)
 
-        emitted_aliases = set()
-        for cb_name in sorted(used_cb_names):
-            if cb_name in effective_callbacks:
-                alias = get_type_name(cb_name)
-                if alias in COLLIDING_CORE_STUDIO_TYPES and cb_name.startswith("FMOD_") and not cb_name.startswith("FMOD_STUDIO_"):
-                    alias = f"Core{alias}"
-                if alias in emitted_aliases:
-                    continue
-                emitted_aliases.add(alias)
-                alias_lines.append(format_callback_alias(
-                    cb_name, effective_callbacks[cb_name], effective_callbacks,
-                    is_studio=True, studio_cs_names=studio_cs_names, type_map=active_type_map,
-                    alias_override=alias
-                ))
+        cb_keys = sorted(used_cb_names)
     else:
-        emitted_aliases = set()
-        for cb_name, cb in parsed_data.get('callbacks', {}).items():
-            alias = get_type_name(cb_name)
-            if alias in emitted_aliases:
-                continue
+        cb_keys = list(parsed_data.get('callbacks', {}).keys())
+
+    emitted_aliases = set()
+    for cb_name in cb_keys:
+        if cb_name in effective_callbacks:
+            alias = pascal_case(cb_name)
+            if is_studio and alias in COLLIDING_CORE_STUDIO_TYPES and cb_name.startswith("FMOD_") and not cb_name.startswith("FMOD_STUDIO_"):
+                alias = f"Core{alias}"
+            if alias in emitted_aliases: continue
             emitted_aliases.add(alias)
             alias_lines.append(format_callback_alias(
-                cb_name, cb, effective_callbacks,
-                is_studio=False, studio_cs_names=set(), type_map=active_type_map,
+                cb_name, effective_callbacks[cb_name], effective_callbacks,
+                is_studio=is_studio, studio_cs_names=studio_cs_names, type_map=active_type_map,
                 alias_override=alias
             ))
 
@@ -1021,41 +933,26 @@ def generate_bindings(
         *([""] if alias_lines else []),
     ]
 
-    if is_studio:
-        body = [
-            "public static unsafe partial class Fmod",
-            "{",
-            "    public static unsafe partial class Studio",
-            "    {",
-            "#if GODOT_IOS || IOS",
-            '        public const string DllName = "__Internal";',
-            "#else",
-            '        public const string DllName = "fmodstudio";',
-            "#endif",
-            "",
-            *("    " + line if line else "" for line in cleaned_body),
-            "    }",
-            "}",
-        ]
-    else:
-        body = [
-            "public static unsafe partial class Fmod",
-            "{",
-            "#if GODOT_IOS || IOS",
-            '    public const string DllName = "__Internal";',
-            "#else",
-            '    public const string DllName = "fmod";',
-            "#endif",
-            "",
-            *cleaned_body,
-            "}",
-        ]
+    dll_name = "fmodstudio" if is_studio else "fmod"
+    ind = "    " if is_studio else ""
+    body = [
+        "public static unsafe partial class Fmod",
+        "{",
+        *(["    public static unsafe partial class Studio", "    {"] if is_studio else []),
+        "#if GODOT_IOS || IOS",
+        f'{ind}    public const string DllName = "__Internal";',
+        "#else",
+        f'{ind}    public const string DllName = "{dll_name}";',
+        "#endif",
+        "",
+        *(f"{ind}{line}" if line else "" for line in cleaned_body),
+        *(["    }", "}"] if is_studio else ["}"]),
+    ]
 
     return "\n".join(header + body)
 
 def get_entry_point(c_name: str, is_studio: bool) -> str:
-    if not is_studio and c_name.startswith("FMOD_"):
-        return "FMOD5_" + c_name[5:]
+    if not is_studio and c_name.startswith("FMOD_"): return "FMOD5_" + c_name[5:]
     return c_name
 
 def _create_clang_index() -> clang.cindex.Index:
@@ -1064,8 +961,7 @@ def _create_clang_index() -> clang.cindex.Index:
         return clang.cindex.Index.create()
     try:
         return clang.cindex.Index.create()
-    except clang.cindex.LibclangError:
-        pass
+    except clang.cindex.LibclangError: pass
 
     candidates = []
     if lib_from_ctypes := (ctypes.util.find_library("clang") or ctypes.util.find_library("libclang")):
@@ -1091,8 +987,7 @@ def _create_clang_index() -> clang.cindex.Index:
         try:
             clang.cindex.Config.set_library_file(path)
             return clang.cindex.Index.create()
-        except Exception:
-            continue
+        except Exception: continue
     raise RuntimeError("Could not locate libclang. Install it via `pip install libclang` or set LLVM_PATH.")
 
 def _is_function_like_macro(node: clang.cindex.Cursor) -> bool:
@@ -1111,8 +1006,7 @@ class ClangParser:
         self._dir_cache: dict[tuple[str, Path], bool] = {}
 
     def is_file_in_dir(self, filepath: str | None, directory: Path) -> bool:
-        if not filepath:
-            return False
+        if not filepath: return False
         cache_key = (filepath, directory)
         if cache_key not in self._dir_cache:
             self._dir_cache[cache_key] = Path(filepath).resolve().is_relative_to(directory)
@@ -1131,225 +1025,121 @@ class ClangParser:
         return tu
 
     def get_macro_value(self, node: clang.cindex.Cursor) -> str | None:
-        if _is_function_like_macro(node):
-            return None
+        if _is_function_like_macro(node): return None
         tokens = list(node.get_tokens())
-        if len(tokens) > 1:
-            return " ".join(t.spelling for t in tokens[1:])
+        if len(tokens) > 1: return " ".join(t.spelling for t in tokens[1:])
         return ""
 
     def parse_struct_fields(self, node: clang.cindex.Cursor) -> list[dict]:
-        fields = []
-        children = list(node.get_children())
-        seen_compound_decls = set()
-        i = 0
-        while i < len(children):
-            child = children[i]
+        fields, seen = [], set()
+        for child in node.get_children():
             if child.kind in (clang.cindex.CursorKind.UNION_DECL, clang.cindex.CursorKind.STRUCT_DECL):
-                seen_compound_decls.add(child.canonical)
-                compound_fields = self.parse_struct_fields(child)
-                name = child.spelling
-                has_field_decl = False
-                if i + 1 < len(children):
-                    nxt = children[i + 1]
-                    if nxt.kind == clang.cindex.CursorKind.FIELD_DECL and (
-                        nxt.type.get_declaration() == child
-                        or nxt.type.get_canonical().get_declaration() == child.canonical
-                        or nxt.type.get_canonical().get_declaration() == child
-                    ):
-                        name = nxt.spelling
-                        seen_compound_decls.add(nxt.type.get_canonical().get_declaration().canonical)
-                        has_field_decl = True
-                        i += 1
-                if child.kind == clang.cindex.CursorKind.UNION_DECL:
-                    if child.is_anonymous() or not name:
-                        name = "union_value"
-                    fields.append({
-                        'kind': 'union',
-                        'name': name,
-                        'fields': compound_fields
-                    })
-                elif has_field_decl:
-                    fields.append({
-                        'kind': 'struct',
-                        'name': name,
-                        'fields': compound_fields
-                    })
-                elif child.is_anonymous() or not name:
-                    fields.extend(compound_fields)
+                if child.is_anonymous() or not child.spelling:
+                    seen.add(child.canonical)
+                    sub = self.parse_struct_fields(child)
+                    if child.kind == clang.cindex.CursorKind.UNION_DECL:
+                        fields.append({'kind': 'union', 'name': 'union_value', 'fields': sub})
+                    else:
+                        fields.extend(sub)
             elif child.kind == clang.cindex.CursorKind.FIELD_DECL:
-                type_spelling = child.type.spelling
-                type_decl = child.type.get_canonical().get_declaration()
-                if type_decl and type_decl.canonical in seen_compound_decls:
-                    i += 1
+                decl = child.type.get_canonical().get_declaration()
+                if decl and decl.canonical in seen:
                     continue
-                if child.is_anonymous() or (type_decl and type_decl.is_anonymous()) or "anonymous" in type_spelling or "unnamed" in type_spelling:
-                    if type_decl and type_decl.kind == clang.cindex.CursorKind.STRUCT_DECL:
-                        seen_compound_decls.add(type_decl.canonical)
-                        struct_fields = self.parse_struct_fields(type_decl)
-                        fields.extend(struct_fields)
-                        i += 1
+                if decl and decl.kind in (clang.cindex.CursorKind.UNION_DECL, clang.cindex.CursorKind.STRUCT_DECL):
+                    if decl.semantic_parent == node:
+                        seen.add(decl.canonical)
+                        sub = self.parse_struct_fields(decl)
+                        is_anon = child.is_anonymous() or decl.is_anonymous()
+                        if decl.kind == clang.cindex.CursorKind.UNION_DECL:
+                            fields.append({'kind': 'union', 'name': 'union_value' if is_anon else child.spelling, 'fields': sub})
+                        elif is_anon:
+                            fields.extend(sub)
+                        else:
+                            fields.append({'kind': 'struct', 'name': child.spelling, 'fields': sub})
                         continue
-                    elif type_decl and type_decl.kind == clang.cindex.CursorKind.UNION_DECL:
-                        seen_compound_decls.add(type_decl.canonical)
-                        union_fields = self.parse_struct_fields(type_decl)
-                        name = child.spelling if child.spelling and not child.is_anonymous() else "union_value"
-                        fields.append({
-                            'kind': 'union',
-                            'name': name,
-                            'fields': union_fields
-                        })
-                        i += 1
-                        continue
-                    i += 1
-                    continue
-                array_size = None
-                if child.type.kind == clang.cindex.TypeKind.CONSTANTARRAY:
-                    total_count = 1
-                    elem_type = child.type
-                    while elem_type.kind == clang.cindex.TypeKind.CONSTANTARRAY:
-                        total_count *= elem_type.element_count
-                        elem_type = elem_type.get_array_element_type()
-                    array_size = str(total_count)
-                    type_spelling = elem_type.spelling
-                
+
+                t, count = child.type, 1
+                while t.kind == clang.cindex.TypeKind.CONSTANTARRAY:
+                    count *= t.element_count
+                    t = t.get_array_element_type()
                 fields.append({
-                    'kind': 'field',
-                    'name': child.spelling,
-                    'type': type_spelling,
-                    'array_size': array_size
+                    'kind': 'field', 'name': child.spelling, 'type': t.spelling,
+                    'array_size': str(count) if child.type.kind == clang.cindex.TypeKind.CONSTANTARRAY else None
                 })
-            i += 1
         return fields
 
     def extract_data(self, tu: clang.cindex.TranslationUnit, target_dir: Path) -> dict:
         data = {
-            'handles': [],
-            'typedef_uints': [],
-            'defines': {},
-            'enums': {},
-            'structs': {},
-            'callbacks': {},
-            'functions': [],
-            'classes': {},
-            'typedef_aliases': {},
-            'declarations': []
+            'handles': [], 'typedef_uints': [], 'defines': {}, 'enums': {},
+            'structs': {}, 'callbacks': {}, 'functions': [], 'classes': {},
+            'typedef_aliases': {}, 'declarations': []
         }
-
         seen_decls = set()
         ast_entries: list[tuple[clang.cindex.CursorKind, str, str, int, clang.cindex.Cursor]] = []
         CONTAINERS = {
-            clang.cindex.CursorKind.TRANSLATION_UNIT,
-            clang.cindex.CursorKind.NAMESPACE,
-            clang.cindex.CursorKind.LINKAGE_SPEC,
-            clang.cindex.CursorKind.UNEXPOSED_DECL
+            clang.cindex.CursorKind.TRANSLATION_UNIT, clang.cindex.CursorKind.NAMESPACE,
+            clang.cindex.CursorKind.LINKAGE_SPEC, clang.cindex.CursorKind.UNEXPOSED_DECL
         }
 
         def visit(node: clang.cindex.Cursor) -> None:
             filepath = node.location.file.name if node.location.file else None
             is_target = filepath and self.is_file_in_dir(filepath, target_dir)
-
-            kind = node.kind
-            name = node.spelling
+            kind, name = node.kind, node.spelling
             decl_key = (kind, name)
 
-            if not is_target and kind not in CONTAINERS:
-                return
-
+            if not is_target and kind not in CONTAINERS: return
             if is_target and node.location.line and kind not in CONTAINERS:
                 ast_entries.append((kind, name, filepath, node.location.line, node))
 
-            if is_target:
+            def add_decl(kind_str: str, n: str, d_val, comment: str | None) -> None:
+                seen_decls.add((kind, n))
+                data['declarations'].append({'kind': kind_str, 'name': n, 'data': d_val, 'comment': comment})
+
+            def record_struct(n: str, struct_node: clang.cindex.Cursor, comment: str | None) -> None:
+                if n and n not in data['structs'] and (kind, n) not in seen_decls:
+                    flds = self.parse_struct_fields(struct_node)
+                    data['structs'][n] = flds
+                    add_decl('struct', n, (n, flds), comment)
+
+            if is_target and name and decl_key not in seen_decls:
                 match kind:
                     case clang.cindex.CursorKind.MACRO_DEFINITION:
                         if (name.startswith("FMOD_") or name.startswith("FMOD_STUDIO_")) and \
                            not name.endswith("_H") and name not in ("F_API", "F_CALL", "F_EXPORT"):
-                            val = self.get_macro_value(node)
-                            if val and decl_key not in seen_decls:
-                                seen_decls.add(decl_key)
+                            if val := self.get_macro_value(node):
                                 data['defines'][name] = val
-                                data['declarations'].append({
-                                    'kind': 'define',
-                                    'name': name,
-                                    'data': (name, val),
-                                    'comment': node.raw_comment
-                                })
+                                add_decl('define', name, (name, val), node.raw_comment)
 
                     case clang.cindex.CursorKind.ENUM_DECL:
-                        if name and decl_key not in seen_decls:
-                            seen_decls.add(decl_key)
-                            fields = [
-                                (child.spelling, str(child.enum_value))
-                                for child in node.get_children()
-                                if child.kind == clang.cindex.CursorKind.ENUM_CONSTANT_DECL
-                            ]
-                            data['enums'][name] = fields
-                            data['declarations'].append({
-                                'kind': 'enum',
-                                'name': name,
-                                'data': (name, fields),
-                                'comment': node.raw_comment
-                            })
+                        fields = [
+                            (c.spelling, str(c.enum_value))
+                            for c in node.get_children() if c.kind == clang.cindex.CursorKind.ENUM_CONSTANT_DECL
+                        ]
+                        data['enums'][name] = fields
+                        add_decl('enum', name, (name, fields), node.raw_comment)
 
                     case clang.cindex.CursorKind.STRUCT_DECL:
-                        has_fields = any(c.kind == clang.cindex.CursorKind.FIELD_DECL for c in node.get_children())
-                        if name and has_fields and decl_key not in seen_decls:
-                            seen_decls.add(decl_key)
-                            fields = self.parse_struct_fields(node)
-                            data['structs'][name] = fields
-                            data['declarations'].append({
-                                'kind': 'struct',
-                                'name': name,
-                                'data': (name, fields),
-                                'comment': node.raw_comment
-                            })
+                        if any(c.kind == clang.cindex.CursorKind.FIELD_DECL for c in node.get_children()):
+                            record_struct(name, node, node.raw_comment)
 
                     case clang.cindex.CursorKind.TYPEDEF_DECL:
                         underlying = node.underlying_typedef_type
                         canonical = underlying.get_canonical()
-                        
                         if canonical.kind == clang.cindex.TypeKind.POINTER and canonical.get_pointee().kind == clang.cindex.TypeKind.FUNCTIONPROTO:
-                            if name and decl_key not in seen_decls:
-                                seen_decls.add(decl_key)
-                                pointee = canonical.get_pointee()
-                                params = [
-                                    {'name': c.spelling, 'type': c.type.spelling}
-                                    for c in node.get_children()
-                                    if c.kind == clang.cindex.CursorKind.PARM_DECL
-                                ] or [
-                                    {'name': f"param{i}", 'type': t.spelling}
-                                    for i, t in enumerate(pointee.argument_types())
-                                ]
-                                
-                                data['callbacks'][name] = {
-                                    'name': name,
-                                    'return_type': pointee.get_result().spelling,
-                                    'params': params
-                                }
-
+                            seen_decls.add(decl_key)
+                            pointee = canonical.get_pointee()
+                            params = [
+                                {'name': c.spelling, 'type': c.type.spelling}
+                                for c in node.get_children() if c.kind == clang.cindex.CursorKind.PARM_DECL
+                            ] or [{'name': f"param{i}", 'type': t.spelling} for i, t in enumerate(pointee.argument_types())]
+                            data['callbacks'][name] = {'name': name, 'return_type': pointee.get_result().spelling, 'params': params}
                         elif canonical.kind == clang.cindex.TypeKind.RECORD:
-                            struct_decl = canonical.get_declaration()
-                            has_fields = any(c.kind == clang.cindex.CursorKind.FIELD_DECL for c in struct_decl.get_children())
-                            if not has_fields and name.startswith("FMOD_") and decl_key not in seen_decls:
-                                seen_decls.add(decl_key)
+                            s_decl = canonical.get_declaration()
+                            if any(c.kind == clang.cindex.CursorKind.FIELD_DECL for c in s_decl.get_children()):
+                                record_struct(name, s_decl, node.raw_comment)
+                            elif name.startswith("FMOD_"):
                                 data['handles'].append(name)
-                                data['declarations'].append({
-                                    'kind': 'handle',
-                                    'name': name,
-                                    'data': name,
-                                    'comment': node.raw_comment
-                                })
-                            elif has_fields and name and name not in data['structs'] and decl_key not in seen_decls:
-                                seen_decls.add(decl_key)
-                                fields = self.parse_struct_fields(struct_decl)
-                                data['structs'][name] = fields
-                                data['declarations'].append({
-                                    'kind': 'struct',
-                                    'name': name,
-                                    'data': (name, fields),
-                                    'comment': node.raw_comment
-                                })
-                        
+                                add_decl('handle', name, name, node.raw_comment)
                         elif (
                             canonical.kind in (
                                 clang.cindex.TypeKind.UINT, clang.cindex.TypeKind.ULONG, clang.cindex.TypeKind.ULONGLONG,
@@ -1357,92 +1147,54 @@ class ClangParser:
                             )
                             or underlying.spelling in ("unsigned int", "int", "long", "long long", "unsigned long", "unsigned long long")
                         ) and name != "FMOD_BOOL":
-                            if name and decl_key not in seen_decls:
-                                seen_decls.add(decl_key)
-                                data['typedef_uints'].append(name)
-                                data['declarations'].append({
-                                    'kind': 'typedef_uint',
-                                    'name': name,
-                                    'data': (name, underlying.spelling),
-                                    'comment': node.raw_comment
-                                })
-                        
-                        else:
-                            if name and decl_key not in seen_decls and not name.startswith("FMOD_STUDIO_ID"):
-                                seen_decls.add(decl_key)
-                                data['typedef_aliases'][name] = underlying.spelling
+                            data['typedef_uints'].append(name)
+                            add_decl('typedef_uint', name, (name, underlying.spelling), node.raw_comment)
+                        elif not name.startswith("FMOD_STUDIO_ID"):
+                            seen_decls.add(decl_key)
+                            data['typedef_aliases'][name] = underlying.spelling
 
                     case clang.cindex.CursorKind.FUNCTION_DECL:
-                        if name and (name.startswith("FMOD_") or name.startswith("FMOD_Studio_")) and decl_key not in seen_decls:
-                            seen_decls.add(decl_key)
-                            params = [
-                                {'name': c.spelling, 'type': c.type.spelling}
-                                for c in node.get_children()
-                                if c.kind == clang.cindex.CursorKind.PARM_DECL
-                            ]
-                            func_data = {
-                                'name': name,
-                                'return_type': node.result_type.spelling,
-                                'params': params
+                        if name.startswith("FMOD_") or name.startswith("FMOD_Studio_"):
+                            f_data = {
+                                'name': name, 'return_type': node.result_type.spelling,
+                                'params': [{'name': c.spelling, 'type': c.type.spelling} for c in node.get_children() if c.kind == clang.cindex.CursorKind.PARM_DECL]
                             }
-                            data['functions'].append(func_data)
-                            data['declarations'].append({
-                                'kind': 'function',
-                                'name': name,
-                                'data': func_data,
-                                'comment': node.raw_comment
-                            })
+                            data['functions'].append(f_data)
+                            add_decl('function', name, f_data, node.raw_comment)
 
                     case clang.cindex.CursorKind.CLASS_DECL:
-                        if name and decl_key not in seen_decls:
-                            methods = []
-                            bases = []
-                            for child in node.get_children():
-                                if child.kind == clang.cindex.CursorKind.CXX_METHOD:
-                                    m_params = []
-                                    for mc in child.get_children():
-                                        if mc.kind == clang.cindex.CursorKind.PARM_DECL:
-                                            default_val = None
-                                            toks = [t.spelling for t in mc.get_tokens()]
-                                            if "=" in toks:
-                                                eq_idx = toks.index("=")
-                                                raw_default = " ".join(toks[eq_idx + 1:]).strip()
-                                                if raw_default in ("false", "true"):
-                                                    default_val = raw_default
-                                                elif "*" in mc.type.spelling and raw_default in ("0", "NULL", "nullptr"):
-                                                    default_val = "null"
-                                                elif re.match(r'^-?\d+(?:\.\d+)?f?$', raw_default):
-                                                    default_val = raw_default
-                                            m_params.append({
-                                                'name': mc.spelling,
-                                                'type': mc.type.spelling,
-                                                'default': default_val
-                                            })
-                                    has_default = True
-                                    for p in reversed(m_params):
-                                        if p['default'] is None:
-                                            has_default = False
-                                        elif not has_default:
-                                            p['default'] = None
-                                    methods.append({
-                                        'name': child.spelling,
-                                        'return_type': child.result_type.spelling,
-                                        'params': m_params,
-                                        'is_static': child.is_static_method(),
-                                        'comment': child.raw_comment
-                                    })
-                                elif child.kind == clang.cindex.CursorKind.CXX_BASE_SPECIFIER:
-                                    base_spelling = child.type.spelling.removeprefix("class ").strip()
-                                    bases.append(base_spelling.split("::")[-1])
-
-                            if methods or bases:
-                                seen_decls.add(decl_key)
-                                data['classes'][name] = {
-                                    'name': name,
-                                    'bases': bases,
-                                    'methods': methods,
-                                    'comment': node.raw_comment
-                                }
+                        methods, bases = [], []
+                        for child in node.get_children():
+                            if child.kind == clang.cindex.CursorKind.CXX_METHOD:
+                                m_params = []
+                                for mc in child.get_children():
+                                    if mc.kind == clang.cindex.CursorKind.PARM_DECL:
+                                        default_val = None
+                                        toks = [t.spelling for t in mc.get_tokens()]
+                                        if "=" in toks:
+                                            raw_default = " ".join(toks[toks.index("=") + 1:]).strip()
+                                            if raw_default in ("false", "true"):
+                                                default_val = raw_default
+                                            elif "*" in mc.type.spelling and raw_default in ("0", "NULL", "nullptr"):
+                                                default_val = "null"
+                                            elif re.match(r'^-?\d+(?:\.\d+)?f?$', raw_default):
+                                                default_val = raw_default
+                                        m_params.append({'name': mc.spelling, 'type': mc.type.spelling, 'default': default_val})
+                                has_default = True
+                                for p in reversed(m_params):
+                                    if p['default'] is None:
+                                        has_default = False
+                                    elif not has_default:
+                                        p['default'] = None
+                                methods.append({
+                                    'name': child.spelling, 'return_type': child.result_type.spelling,
+                                    'params': m_params, 'is_static': child.is_static_method(), 'comment': child.raw_comment
+                                })
+                            elif child.kind == clang.cindex.CursorKind.CXX_BASE_SPECIFIER:
+                                bases.append(child.type.spelling.removeprefix("class ").strip().split("::")[-1])
+                        if methods or bases:
+                            seen_decls.add(decl_key)
+                            data['classes'][name] = {'name': name, 'bases': bases, 'methods': methods, 'comment': node.raw_comment}
 
             if kind in CONTAINERS:
                 for child in node.get_children():
@@ -1457,8 +1209,7 @@ class ClangParser:
                 prefix = _tuint_prefix(n).rstrip("_") + "_"
                 for j in range(idx + 1, len(ast_entries)):
                     nk, nn, nfp, nline, nnode = ast_entries[j]
-                    if nfp != fp or nk != clang.cindex.CursorKind.MACRO_DEFINITION:
-                        break
+                    if nfp != fp or nk != clang.cindex.CursorKind.MACRO_DEFINITION: break
                     val = data['defines'].get(nn)
                     if val is not None:
                         if n == "FMOD_MODE" or nn.startswith(prefix):
@@ -1468,20 +1219,12 @@ class ClangParser:
         data['typedef_uint_grouped_defines'] = typedef_uint_grouped_defines
         data['functions_by_name'] = {f['name'].lower(): f for f in data['functions']}
         data['classes_by_name'] = {c_name.lower(): c for c_name, c in data['classes'].items()}
-        data['define_comments'] = {
-            d['name']: d.get('comment')
-            for d in data.get('declarations', [])
-            if d.get('kind') == 'define' and d.get('comment')
-        }
-        data['typedef_uint_types'] = {
-            d['name']: d['data'][1]
-            for d in data.get('declarations', [])
-            if d.get('kind') == 'typedef_uint'
-        }
+        data['define_comments'] = {d['name']: d.get('comment') for d in data['declarations'] if d['kind'] == 'define' and d.get('comment')}
+        data['typedef_uint_types'] = {d['name']: d['data'][1] for d in data['declarations'] if d['kind'] == 'typedef_uint'}
         return data
 
 def run_formatter(file_path: Path) -> None:
-    """Run dotnet format on the generated file to ensure clean, consistent formatting."""
+    """Run dotnet format on file"""
     try:
         workspace_arg = []
         for p in [file_path.parent, *file_path.parents]:
@@ -1495,9 +1238,7 @@ def run_formatter(file_path: Path) -> None:
                 break
         cmd = ["dotnet", "format"] + workspace_arg + ["whitespace", "--include", str(file_path)]
         subprocess.run(cmd, check=True, capture_output=True)
-    except Exception:
-        pass
-
+    except Exception: pass
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Generate C# bindings for FMOD from the C++ API")
@@ -1512,10 +1253,8 @@ def main() -> None:
 
     core_inc_path = Path(core_inc_dir)
     studio_inc_path = Path(studio_inc_dir)
-    if not core_inc_path.exists():
-        parser.error(f"Core include directory not found: {core_inc_path}")
-    if not studio_inc_path.exists():
-        parser.error(f"Studio include directory not found: {studio_inc_path}")
+    if not core_inc_path.exists(): parser.error(f"Core include directory not found: {core_inc_path}")
+    if not studio_inc_path.exists(): parser.error(f"Studio include directory not found: {studio_inc_path}")
 
     output_dir = Path(args.output_dir) if args.output_dir else Path(__file__).resolve().parent
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -1541,43 +1280,10 @@ def main() -> None:
     studio_data = parse_header("Studio", "fmod_studio.hpp", [core_inc_dir, studio_inc_dir], clang_parser.studio_dir)
 
     # Auto-learn subwords from C++ class methods
-    learn_subwords_from_classes(core_data['classes'])
-    learn_subwords_from_classes(studio_data['classes'])
+    learn_subwords(core_data['classes'])
+    learn_subwords(studio_data['classes'])
 
-    # Derive handle types dynamically
-    all_structs = set(core_data['structs'].keys()) | set(studio_data['structs'].keys())
-    all_raw_handles = [h for h in (core_data['handles'] + studio_data['handles']) if h not in all_structs]
-    dynamic_handles = set()
-    for h in all_raw_handles:
-        dynamic_handles.add(h)
-        dynamic_handles.add(get_type_name(h))
-    for c_name in list(core_data['classes'].keys()) + list(studio_data['classes'].keys()):
-        dynamic_handles.add(c_name)
-        dynamic_handles.add(pascal_case(c_name))
-    global FMOD_HANDLE_TYPES
-    FMOD_HANDLE_TYPES = dynamic_handles
-
-    # Derive colliding types dynamically
-    def _get_cs_types(data: dict) -> set[str]:
-        types = set()
-        for h in data['handles']:
-            if h not in all_structs:
-                types.add(get_type_name(h))
-        for e in data['enums']:
-            types.add(get_type_name(e))
-        for s in data['structs']:
-            types.add(get_type_name(s))
-        for tu in data['typedef_uints']:
-            if get_matching_defines(tu, data):
-                types.add(get_type_name(tu))
-        for cb in data['callbacks']:
-            types.add(get_type_name(cb))
-        for c in data['classes']:
-            types.add(pascal_case(c))
-        return types
-
-    global COLLIDING_CORE_STUDIO_TYPES
-    COLLIDING_CORE_STUDIO_TYPES = _get_cs_types(core_data) & _get_cs_types(studio_data)
+    init_type_sets(core_data, studio_data)
 
     def save_bindings(filename: str, is_studio: bool, data: dict, **kw) -> None:
         print(f"Generating {filename}...")
@@ -1587,14 +1293,11 @@ def main() -> None:
         tmp_path.write_text(content, encoding='utf-8', newline='\n')
         tmp_path.replace(path)
         print(f"Saved {filename} to '{path}'")
-        if not args.no_format:
-            run_formatter(path)
+        if not args.no_format: run_formatter(path)
 
     save_bindings("Fmod.cs", False, core_data, error_strings=error_strings)
     save_bindings("Fmod.Studio.cs", True, studio_data, extra_callbacks=core_data['callbacks'])
     
     print("Done.")
 
-
-if __name__ == '__main__':
-    main()
+if __name__ == '__main__': main()

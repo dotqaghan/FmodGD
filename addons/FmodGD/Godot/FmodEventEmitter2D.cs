@@ -425,7 +425,7 @@ public partial class FmodEventEmitter2D : Node2D, IFmodSpatialEventEmitter
         Playback.OnNotification(what);
     }
 
-    private Fmod.Attributes3D GetFmod3DAttributes(Vector2 velocity2D = default)
+    private Fmod._3DAttributes GetFmod3DAttributes(Vector2 velocity2D = default)
     {
         return GlobalTransform.ToFmodAttributes(FmodServerConfig.PixelsPerMeter, velocity2D);
     }

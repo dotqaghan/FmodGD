@@ -411,7 +411,7 @@ public sealed class FmodPlaybackManager
             var instance = desc.CreateInstance();
             var ppm = FmodServerConfig.PixelsPerMeter;
             if (ppm <= 0f) ppm = 100.0f;
-            var attr = new Fmod.Attributes3D
+            var attr = new Fmod._3DAttributes
             {
                 Position = new Fmod.Vector { X = position.X / ppm, Y = 0, Z = position.Y / ppm },
                 Forward = new Fmod.Vector { X = 0, Y = 0, Z = -1 },

@@ -135,7 +135,7 @@ public sealed class FmodListenerManager
     /// <summary>
     /// Dispatches 3D transform and optional attenuation override position to FMOD and caches listener world position.
     /// </summary>
-    public void SetAttributes(int index, ref Fmod.Attributes3D attributes, Fmod.Vector? attenuationPosition = null)
+    public void SetAttributes(int index, ref Fmod._3DAttributes attributes, Fmod.Vector? attenuationPosition = null)
     {
         if (index < 0) return;
         var studio = Studio;
