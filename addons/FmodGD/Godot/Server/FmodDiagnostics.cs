@@ -231,6 +231,13 @@ public sealed class FmodDiagnostics
         coreSystem.MemoryAllocationFailed += OnFmodMemoryAllocationFailed;
     }
 
+    internal void CleanupErrorHandling(FmodSystem? coreSystem)
+    {
+        if (coreSystem == null || coreSystem.IsDisposed) return;
+        coreSystem.ErrorOccurred -= OnFmodErrorOccurred;
+        coreSystem.MemoryAllocationFailed -= OnFmodMemoryAllocationFailed;
+    }
+
     private void OnFmodErrorOccurred(FmodSystem system, FmodErrorCallbackInfo info)
     {
         var message =
@@ -435,10 +442,34 @@ public sealed class FmodDiagnostics
         }
     }
 
+    private static readonly StringName[] KnownMonitorIds =
+    [
+        "FMOD/CPU/Total (%)",
+        "FMOD/CPU/DSP (%)",
+        "FMOD/CPU/Geometry (%)",
+        "FMOD/CPU/Stream (%)",
+        "FMOD/CPU/Core Update (%)",
+        "FMOD/CPU/Studio (%)",
+        "FMOD/CPU/Convolution 1 (%)",
+        "FMOD/CPU/Convolution 2 (%)",
+        "FMOD/Memory/Currently Allocated (MB)",
+        "FMOD/Memory/Peak Allocated (MB)",
+        "FMOD/Channels/Real Playing",
+        "FMOD/Channels/Total Playing",
+        "FMOD/File/Sample Read Rate (KB/s)",
+        "FMOD/File/Stream Read Rate (KB/s)",
+        "FMOD/File/Sample Bytes Read (MB)",
+        "FMOD/File/Stream Bytes Read (MB)",
+        "FMOD/File/Other Bytes Read (MB)",
+        "FMOD/Studio/Command Queue (KB)",
+        "FMOD/Studio/Command Queue Peak (KB)",
+        "FMOD/Studio/Command Queue Stalls",
+        "FMOD/Studio/Active Instances",
+        "FMOD/Studio/Loaded Banks"
+    ];
+
     internal void RemoveMonitors()
     {
-        if (Engine.IsEditorHint()) return;
-
         try
         {
             foreach (var id in _registeredMonitors)
@@ -448,6 +479,12 @@ public sealed class FmodDiagnostics
             }
 
             _registeredMonitors.Clear();
+
+            foreach (var id in KnownMonitorIds)
+            {
+                if (Performance.HasCustomMonitor(id))
+                    Performance.RemoveCustomMonitor(id);
+            }
         }
         catch (Exception)
         {

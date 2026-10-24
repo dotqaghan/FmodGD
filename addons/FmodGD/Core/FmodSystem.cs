@@ -72,6 +72,12 @@ public class FmodSystem : FmodResource
     private IFmodFileSystem? _managedFileSystem;
     private static IFmodFileSystem? _defaultFileSystem;
 
+    internal static void ClearFileSystem()
+    {
+        _defaultFileSystem = null;
+        _fileHandleMap.Clear();
+    }
+
     private bool HasActiveSubscriptions =>
         _managedSystemCallback != null ||
         _deviceListChanged != null ||

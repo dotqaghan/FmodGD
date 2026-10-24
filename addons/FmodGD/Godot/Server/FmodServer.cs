@@ -164,6 +164,7 @@ public partial class FmodServer : Node
             if (_instance.GetParent() == null)
             {
                 _instance.Cleanup();
+                if (GodotObject.IsInstanceValid(_instance)) _instance.Free();
             }
             else
             {
@@ -602,6 +603,7 @@ public partial class FmodServer : Node
 
         if (IsMixerSuspended) ResumeMixer();
 
+        Diagnostics.CleanupErrorHandling(CoreSystem);
         Diagnostics.Cleanup();
         SpatialTracker.Clear();
         Banks.Clear();
@@ -631,6 +633,8 @@ public partial class FmodServer : Node
             FileSystem = null;
         }
 
+        FmodSystem.ClearFileSystem();
+
         _initState = InitState.NotInitialized;
         IsNoSoundMode = false;
         ActiveLiveUpdatePort = 0;
@@ -651,8 +655,23 @@ public partial class FmodServer : Node
     public static void Shutdown()
     {
         if (_instance == null) return;
-        _instance.Cleanup();
+        var inst = _instance;
         _instance = null;
+
+        BanksReloaded = null;
+        OnLiveUpdateConnected = null;
+        OnLiveUpdateDisconnected = null;
+
+        inst.Cleanup();
+
+        if (GodotObject.IsInstanceValid(inst))
+        {
+            if (inst.IsInsideTree())
+                inst.QueueFree();
+            else
+                inst.Free();
+        }
+
         FmodDiagnostics.Log("FmodServer shut down.");
     }
 

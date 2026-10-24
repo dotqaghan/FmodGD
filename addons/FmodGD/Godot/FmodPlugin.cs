@@ -1,4 +1,5 @@
 #if TOOLS
+using System.Runtime.Loader;
 using Addons.FmodGD.Editor;
 using Godot;
 using Godot.Collections;
@@ -20,6 +21,9 @@ public partial class FmodPlugin : EditorPlugin
 
     public override void _EnterTree()
     {
+        var alc = AssemblyLoadContext.GetLoadContext(typeof(FmodPlugin).Assembly);
+        if (alc is { IsCollectible: true }) alc.Unloading += OnAssemblyUnloading;
+
         // Make sure the FMOD native library resolver is registered.
         FmodNativeLibraryResolver.EnsureRegistered();
 
@@ -121,8 +125,24 @@ public partial class FmodPlugin : EditorPlugin
         AddControlToContainer(CustomControlContainer.Toolbar, _toolbarButton);
     }
 
+    private void OnAssemblyUnloading(AssemblyLoadContext alc)
+    {
+        Teardown(isUnloading: true);
+    }
+
     public override void _ExitTree()
     {
+        Teardown(isUnloading: false);
+    }
+
+    private void Teardown(bool isUnloading)
+    {
+        var alc = AssemblyLoadContext.GetLoadContext(typeof(FmodPlugin).Assembly);
+        if (alc != null)
+        {
+            alc.Unloading -= OnAssemblyUnloading;
+        }
+
         RemoveToolMenuItem("FMOD: Refresh Banks");
 
         if (_inspectorPlugin != null)
@@ -145,11 +165,15 @@ public partial class FmodPlugin : EditorPlugin
 
         if (_bankWatcher != null)
         {
+            _bankWatcher.Stop();
             _bankWatcher.Dispose();
             _bankWatcher = null;
         }
 
-        RemoveAutoloadSingleton("FmodGD");
+        if (!isUnloading)
+        {
+            RemoveAutoloadSingleton("FmodGD");
+        }
 
         FmodServer.Shutdown();
 

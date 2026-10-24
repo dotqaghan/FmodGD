@@ -31,14 +31,29 @@ public static class FmodNativeLibraryResolver
             if (_registered) return;
 
             var assembly = typeof(FmodNativeLibraryResolver).Assembly;
-            var alc = AssemblyLoadContext.GetLoadContext(assembly) ?? AssemblyLoadContext.Default;
-            alc.ResolvingUnmanagedDll += OnResolvingUnmanagedDll;
+            var alc = AssemblyLoadContext.GetLoadContext(assembly);
+            if (alc != null)
+            {
+                alc.ResolvingUnmanagedDll += OnResolvingUnmanagedDll;
+                if (alc.IsCollectible) alc.Unloading += OnAlcUnloading;
+            }
             _registered = true;
             FmodDiagnostics.Log(
                 $"[{nameof(FmodNativeLibraryResolver)}] Subscribed to AssemblyLoadContext.ResolvingUnmanagedDll.");
 
             Resolve("fmod", assembly, null);
             Resolve("fmodstudio", assembly, null);
+        }
+    }
+
+    private static void OnAlcUnloading(AssemblyLoadContext alc)
+    {
+        lock (_lock)
+        {
+            alc.ResolvingUnmanagedDll -= OnResolvingUnmanagedDll;
+            alc.Unloading -= OnAlcUnloading;
+            _registered = false;
+            _cache.Clear();
         }
     }
 
