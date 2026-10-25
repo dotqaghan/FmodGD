@@ -6,7 +6,7 @@ using Godot;
 namespace Addons.FmodGD.Core;
 
 /// <summary>
-///     Encapsulates telemetry of the FMOD engines.
+///     A snapshot of all the telemetry of the FMOD engine.
 /// </summary>
 [Tool]
 [GlobalClass]
@@ -65,9 +65,38 @@ public partial class FmodPerformanceData : RefCounted
     [Export] public float MasterRmsDb { get; internal set; } = -80.0f;
     [Export] public float MasterPeakDb { get; internal set; } = -80.0f;
 
-    /// <summary>
-    ///     Updates telemetry fields in-place from engine and native queries.
-    /// </summary>
+    // Method is used to create callable's in FmodDiagnostics.cs, stems from issues I had with the editor crashing on
+    // shutdown or reloads
+    private float GetMetric(StringName name)
+    {
+        return (name?.ToString()) switch
+        {
+            "TotalCpu" => TotalCpu,
+            "Dsp" => Dsp,
+            "Geometry" => Geometry,
+            "Stream" => Stream,
+            "Update" => Update,
+            "Studio" => Studio,
+            "Convolution1" => Convolution1,
+            "Convolution2" => Convolution2,
+            "CurrentlyAllocatedMb" => CurrentlyAllocatedMb,
+            "PeakAllocatedMb" => PeakAllocatedMb,
+            "RealChannelsPlaying" => RealChannelsPlaying,
+            "ChannelsPlaying" => ChannelsPlaying,
+            "SampleReadRateKb" => SampleReadRateKb,
+            "StreamReadRateKb" => StreamReadRateKb,
+            "SampleBytesReadMb" => SampleBytesReadMb,
+            "StreamBytesReadMb" => StreamBytesReadMb,
+            "OtherBytesReadMb" => OtherBytesReadMb,
+            "CommandQueueUsageKb" => CommandQueueUsageKb,
+            "CommandQueuePeakKb" => CommandQueuePeakKb,
+            "CommandQueueStalls" => CommandQueueStalls,
+            "ActiveInstances" => ActiveInstances,
+            "LoadedBanks" => LoadedBanks,
+            _ => 0.0f
+        };
+    }
+
     internal void UpdateSnapshot(
         double delta,
         in Fmod.Studio.CpuUsage studioCpu,
@@ -140,10 +169,6 @@ public partial class FmodPerformanceData : RefCounted
         ActiveInstances = activeInstancesCount;
     }
 
-    /// <summary>
-    ///     Exports all telemetry metrics as a structured Godot Dictionary.
-    ///     Useful for analytics, automated testing, or in-game telemetry recording.
-    /// </summary>
     public Godot.Collections.Dictionary ToDictionary()
     {
         return new Godot.Collections.Dictionary

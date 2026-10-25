@@ -335,6 +335,21 @@ public sealed class FmodEventCache(Func<FmodStudioSystem?> studioProvider)
         }
     }
 
+    public Fmod.Result GetEventDescription(string? path, string? guidStr, out FmodEventDescription? desc)
+    {
+        desc = null;
+        if (!string.IsNullOrEmpty(guidStr) && Fmod.Guid.TryParse(guidStr, out var guid))
+        {
+            var res = GetEventDescription(guid, out desc);
+            if (res == Fmod.Result.Ok && desc != null)
+                return res;
+        }
+
+        return !string.IsNullOrEmpty(path)
+            ? GetEventDescription(path, out desc)
+            : Fmod.Result.ErrEventNotFound;
+    }
+
     public Fmod.Result GetEventDescription(FmodEventReference? eventRef, out FmodEventDescription? desc)
     {
         desc = null;

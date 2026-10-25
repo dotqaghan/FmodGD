@@ -128,12 +128,14 @@ public abstract partial class FmodPickerPopupBase : PopupPanel
     {
         var viewRect = new Rect2I((Vector2I)screenPosition, Size);
         Popup(viewRect);
+        CallDeferred(MethodName.FocusFilterInputDeferred);
+    }
 
-        Callable.From(() =>
-        {
-            _filterInput?.GrabFocus();
-            _filterInput?.SelectAll();
-        }).CallDeferred();
+    private void FocusFilterInputDeferred()
+    {
+        if (!IsInstanceValid(this)) return;
+        _filterInput?.GrabFocus();
+        _filterInput?.SelectAll();
     }
 
     public override void _Notification(int what)

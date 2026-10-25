@@ -1229,7 +1229,14 @@ public partial class FmodProjectExplorer : AcceptDialog
 
     private void OnBanksReloaded()
     {
-        Callable.From(() => PopulateTree(_filterInput?.Text ?? "")).CallDeferred();
+        if (IsInstanceValid(this))
+            CallDeferred(MethodName.PopulateTreeDeferred);
+    }
+
+    private void PopulateTreeDeferred()
+    {
+        if (IsInstanceValid(this))
+            PopulateTree(_filterInput?.Text ?? "");
     }
 
     private sealed class ParameterLiveControl

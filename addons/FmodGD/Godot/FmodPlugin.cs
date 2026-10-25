@@ -1,6 +1,5 @@
 #if TOOLS
 using System;
-using System.Runtime.Loader;
 using Addons.FmodGD.Editor;
 using Godot;
 using Godot.Collections;
@@ -10,33 +9,43 @@ using Array = System.Array;
 namespace Addons.FmodGD;
 
 [Tool]
-public partial class FmodPlugin : EditorPlugin
+public partial class FmodPlugin : EditorPlugin, ISerializationListener
 {
     private FmodBankWatcher? _bankWatcher;
     private FmodEventEmitter3DGizmoPlugin? _emitter3DGizmoPlugin;
     private FmodProjectExplorer? _explorerWindow;
     private FmodExportPlugin? _exportPlugin;
     private FmodInspectorPlugin? _inspectorPlugin;
+    private bool _isTornDown = true;
     private FmodListener3DGizmoPlugin? _listener3DGizmoPlugin;
     private Button? _toolbarButton;
-    private bool _isTornDown;
+
+    public void OnBeforeSerialize()
+    {
+        Teardown();
+    }
+
+    public void OnAfterDeserialize()
+    {
+        Setup();
+    }
 
     public override void _EnterTree()
     {
-        _isTornDown = false;
+        Setup();
+    }
 
-        var alc = AssemblyLoadContext.GetLoadContext(typeof(FmodPlugin).Assembly);
-        if (alc is { IsCollectible: true })
-        {
-            alc.Unloading -= OnAssemblyUnloading;
-            alc.Unloading += OnAssemblyUnloading;
-        }
+    private void Setup()
+    {
+        if (!_isTornDown) return;
+        _isTornDown = false;
+        FmodServer.ResetShutdownState();
 
         // Make sure the FMOD native library resolver is registered.
         FmodNativeLibraryResolver.EnsureRegistered();
 
         // Autoload singleton registration: only add if not already registered in ProjectSettings
-        if (!ProjectSettings.HasSetting("autoload/FmodGD")) 
+        if (!ProjectSettings.HasSetting("autoload/FmodGD"))
             AddAutoloadSingleton("FmodGD", "res://addons/FmodGD/Godot/Server/FmodServer.cs");
 
         _exportPlugin = new FmodExportPlugin();
@@ -47,7 +56,8 @@ public partial class FmodPlugin : EditorPlugin
         newlyAdded |= RegisterSetting("fmod/config/banks_path", Variant.Type.String,
             "res://FMODStudioProject/Build/Desktop", PropertyHint.Dir, isBasic: true);
         newlyAdded |= RegisterSetting("fmod/config/is_live_update_enabled", Variant.Type.Bool, true, isBasic: true);
-        newlyAdded |= RegisterSetting("fmod/config/live_update_port", Variant.Type.Int, 9264, PropertyHint.Range, "1024,65535,1");
+        newlyAdded |= RegisterSetting("fmod/config/live_update_port", Variant.Type.Int, 9264, PropertyHint.Range,
+            "1024,65535,1");
         newlyAdded |= RegisterSetting("fmod/config/allow_live_update_in_release", Variant.Type.Bool, false);
         newlyAdded |= RegisterSetting("fmod/config/is_memory_tracking_enabled", Variant.Type.Bool, false);
         newlyAdded |= RegisterSetting("fmod/config/memory_pool_size_mb", Variant.Type.Int, 0);
@@ -57,7 +67,8 @@ public partial class FmodPlugin : EditorPlugin
         newlyAdded |= RegisterSetting("fmod/config/sample_rate", Variant.Type.Int, 48000, PropertyHint.Enum,
             "11025,22050,32000,44100,48000,96000");
         newlyAdded |= RegisterSetting("fmod/config/output_type", Variant.Type.Int, 0, PropertyHint.Enum,
-            "Autodetect:0,Unknown:1,NoSound:2,WavWriter:3,NoSoundNrt:4,WavWriterNrt:5,WasApi:6,Asio:7,PulseAudio:8,Alsa:9,CoreAudio:10,AudioTrack:11,OpenSl:12,AudioOut:13,Audio3D:14,Webaudio:15", isBasic: true);
+            "Autodetect:0,Unknown:1,NoSound:2,WavWriter:3,NoSoundNrt:4,WavWriterNrt:5,WasApi:6,Asio:7,PulseAudio:8,Alsa:9,CoreAudio:10,AudioTrack:11,OpenSl:12,AudioOut:13,Audio3D:14,Webaudio:15",
+            true);
         newlyAdded |= RegisterSetting("fmod/config/speaker_mode", Variant.Type.Int, 3, PropertyHint.Enum,
             "Default:0,Raw:1,Mono:2,Stereo:3,Quad:4,Surround:5,5.1:6,7.1:7,7.1.4:8");
         newlyAdded |= RegisterSetting("fmod/config/raw_speakers_count", Variant.Type.Int, 0);
@@ -112,15 +123,7 @@ public partial class FmodPlugin : EditorPlugin
         _bankWatcher.Start();
 
         // Register Tools menu item (use named Callable method, avoiding ManagedCallableCustom delegate handles)
-        try
-        {
-            RemoveToolMenuItem("FMOD: Refresh Banks");
-        }
-        catch
-        {
-            // ignored
-        }
-
+        RemoveToolMenuItem("FMOD: Refresh Banks");
         AddToolMenuItem("FMOD: Refresh Banks", new Callable(this, MethodName.OnRefreshBanksMenuPressed));
 
         // Register Inspector Plugin
@@ -137,32 +140,20 @@ public partial class FmodPlugin : EditorPlugin
             SizeFlagsHorizontal = Control.SizeFlags.ShrinkCenter,
             SizeFlagsVertical = Control.SizeFlags.ShrinkCenter
         };
-        _toolbarButton.Connect(Button.SignalName.Pressed, new Callable(this, MethodName.OnToolbarButtonPressed));
+        _toolbarButton.Connect(BaseButton.SignalName.Pressed, new Callable(this, MethodName.OnToolbarButtonPressed));
         AddControlToContainer(CustomControlContainer.Toolbar, _toolbarButton);
     }
 
     public override void _EnablePlugin()
     {
-        if (!ProjectSettings.HasSetting("autoload/FmodGD")) 
+        if (!ProjectSettings.HasSetting("autoload/FmodGD"))
             AddAutoloadSingleton("FmodGD", "res://addons/FmodGD/Godot/Server/FmodServer.cs");
     }
 
     public override void _DisablePlugin()
     {
-        if (ProjectSettings.HasSetting("autoload/FmodGD")) 
+        if (ProjectSettings.HasSetting("autoload/FmodGD"))
             RemoveAutoloadSingleton("FmodGD");
-    }
-
-    private void OnAssemblyUnloading(AssemblyLoadContext alc)
-    {
-        try
-        {
-            Teardown();
-        }
-        catch (Exception ex)
-        {
-            GD.PushWarning($"[FmodGD] Exception during assembly unloading: {ex}");
-        }
     }
 
     public override void _ExitTree()
@@ -170,158 +161,101 @@ public partial class FmodPlugin : EditorPlugin
         Teardown();
     }
 
-    protected override void Dispose(bool disposing)
-    {
-        if (disposing) Teardown();
-        base.Dispose(disposing);
-    }
-
     private void Teardown()
     {
         if (_isTornDown) return;
         _isTornDown = true;
 
-        var alc = AssemblyLoadContext.GetLoadContext(typeof(FmodPlugin).Assembly);
-        if (alc != null) alc.Unloading -= OnAssemblyUnloading;
-
         // 1. Pure C# background watcher thread cleanup
         if (_bankWatcher != null)
         {
-            try
-            {
-                _bankWatcher.Stop();
-                _bankWatcher.Dispose();
-            }
-            catch (Exception ex)
-            {
-                GD.PushWarning($"[FmodGD] Error stopping bank watcher: {ex.Message}");
-            }
+            _bankWatcher.Stop();
+            _bankWatcher.Dispose();
             _bankWatcher = null;
         }
 
         // 2. Explorer window cleanup
         if (_explorerWindow != null)
         {
-            try
+            if (IsInstanceValid(_explorerWindow))
             {
-                if (IsInstanceValid(_explorerWindow)) _explorerWindow.QueueFree();
+                _explorerWindow.QueueFree();
+                GC.SuppressFinalize(_explorerWindow);
             }
-            catch { /* ignored */ }
+
             _explorerWindow = null;
         }
 
         // 3. Toolbar button cleanup
         if (_toolbarButton != null)
         {
-            try
+            if (IsInstanceValid(_toolbarButton))
             {
-                if (IsInstanceValid(_toolbarButton))
-                {
-                    if (_toolbarButton.IsConnected(Button.SignalName.Pressed, new Callable(this, MethodName.OnToolbarButtonPressed)))
-                        _toolbarButton.Disconnect(Button.SignalName.Pressed, new Callable(this, MethodName.OnToolbarButtonPressed));
-
-                    if (IsInstanceValid(this))
-                        RemoveControlFromContainer(CustomControlContainer.Toolbar, _toolbarButton);
-                    else
-                        _toolbarButton.GetParent()?.RemoveChild(_toolbarButton);
-
-                    _toolbarButton.QueueFree();
-                }
+                if (IsInstanceValid(this))
+                    RemoveControlFromContainer(CustomControlContainer.Toolbar, _toolbarButton);
+                _toolbarButton.QueueFree();
+                GC.SuppressFinalize(_toolbarButton);
             }
-            catch (ObjectDisposedException) { }
-            catch (Exception ex)
-            {
-                GD.PushWarning($"[FmodGD] Error removing toolbar button: {ex.Message}");
-            }
+
             _toolbarButton = null;
         }
 
-        // 4. Godot EditorPlugin registrations (must be guarded by IsInstanceValid(this))
+        // 4. Godot EditorPlugin registrations (must be guarded by GodotObject.IsInstanceValid(this))
         if (IsInstanceValid(this))
         {
-            try
-            {
-                RemoveToolMenuItem("FMOD: Refresh Banks");
-            }
-            catch (ObjectDisposedException) { }
-            catch (Exception ex)
-            {
-                GD.PushWarning($"[FmodGD] Error removing tool menu item: {ex.Message}");
-            }
+            RemoveToolMenuItem("FMOD: Refresh Banks");
 
             if (_inspectorPlugin != null)
             {
-                try
-                {
-                    if (IsInstanceValid(_inspectorPlugin)) RemoveInspectorPlugin(_inspectorPlugin);
-                }
-                catch (ObjectDisposedException) { }
-                catch (Exception ex)
-                {
-                    GD.PushWarning($"[FmodGD] Error removing inspector plugin: {ex.Message}");
-                }
+                if (IsInstanceValid(_inspectorPlugin))
+                    RemoveInspectorPlugin(_inspectorPlugin);
+                _inspectorPlugin.Dispose();
                 _inspectorPlugin = null;
             }
 
             if (_emitter3DGizmoPlugin != null)
             {
-                try
-                {
-                    if (IsInstanceValid(_emitter3DGizmoPlugin)) RemoveNode3DGizmoPlugin(_emitter3DGizmoPlugin);
-                }
-                catch (ObjectDisposedException) { }
-                catch (Exception ex)
-                {
-                    GD.PushWarning($"[FmodGD] Error removing emitter gizmo plugin: {ex.Message}");
-                }
+                if (IsInstanceValid(_emitter3DGizmoPlugin))
+                    RemoveNode3DGizmoPlugin(_emitter3DGizmoPlugin);
+                _emitter3DGizmoPlugin.Dispose();
                 _emitter3DGizmoPlugin = null;
             }
 
             if (_listener3DGizmoPlugin != null)
             {
-                try
-                {
-                    if (IsInstanceValid(_listener3DGizmoPlugin)) RemoveNode3DGizmoPlugin(_listener3DGizmoPlugin);
-                }
-                catch (ObjectDisposedException) { }
-                catch (Exception ex)
-                {
-                    GD.PushWarning($"[FmodGD] Error removing listener gizmo plugin: {ex.Message}");
-                }
+                if (IsInstanceValid(_listener3DGizmoPlugin))
+                    RemoveNode3DGizmoPlugin(_listener3DGizmoPlugin);
+                _listener3DGizmoPlugin.Dispose();
                 _listener3DGizmoPlugin = null;
             }
 
             if (_exportPlugin != null)
             {
-                try
-                {
-                    if (IsInstanceValid(_exportPlugin)) RemoveExportPlugin(_exportPlugin);
-                }
-                catch (ObjectDisposedException) { }
-                catch (Exception ex)
-                {
-                    GD.PushWarning($"[FmodGD] Error removing export plugin: {ex.Message}");
-                }
+                if (IsInstanceValid(_exportPlugin))
+                    RemoveExportPlugin(_exportPlugin);
+                _exportPlugin.Dispose();
                 _exportPlugin = null;
             }
         }
         else
         {
+            _inspectorPlugin?.Dispose();
             _inspectorPlugin = null;
+            _emitter3DGizmoPlugin?.Dispose();
             _emitter3DGizmoPlugin = null;
+            _listener3DGizmoPlugin?.Dispose();
             _listener3DGizmoPlugin = null;
+            _exportPlugin?.Dispose();
             _exportPlugin = null;
         }
 
-        // 5. Shutdown FmodServer unconditionally (drops performance monitors, frees node, closes FMOD)
-        try
-        {
-            FmodServer.Shutdown();
-        }
-        catch (Exception ex)
-        {
-            GD.PushWarning($"[FmodGD] Error shutting down FmodServer: {ex.Message}");
-        }
+        // 5. Shutdown FmodServer runtime (stops audio, drops monitors, releases studio/core native systems)
+        FmodServer.Shutdown();
+
+        // 6. Flush pending garbage collections and finalizers on the main thread while CSharpLanguage is still alive
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
     }
 
     public override void _Process(double delta)

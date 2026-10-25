@@ -269,16 +269,8 @@ public static class FmodNativeLibraryResolver
         }
 
         // The executable directory (for exported builds)
-        string? exeDir = null;
-        try
-        {
-            var exePath = OS.GetExecutablePath();
-            if (!string.IsNullOrEmpty(exePath)) exeDir = exePath.GetBaseDir();
-        }
-        catch
-        {
-            // ignored
-        }
+        var exePath = OS.GetExecutablePath();
+        var exeDir = !string.IsNullOrEmpty(exePath) ? exePath.GetBaseDir() : null;
 
         if (!string.IsNullOrEmpty(exeDir))
         {

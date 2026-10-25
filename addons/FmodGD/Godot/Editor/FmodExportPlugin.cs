@@ -10,6 +10,7 @@ using FileAccess = Godot.FileAccess;
 // ReSharper disable once CheckNamespace
 namespace Addons.FmodGD.Editor;
 
+[Tool]
 public partial class FmodExportPlugin : EditorExportPlugin
 {
     private const string IosInterruptionBridgeCode = """
@@ -73,15 +74,7 @@ public partial class FmodExportPlugin : EditorExportPlugin
         if (!Directory.Exists(basePath))
             return;
 
-        var loggingMode = 0;
-        try
-        {
-            var opt = GetOption("fmod/logging_library");
-            loggingMode = opt.AsInt32();
-        }
-        catch (Exception)
-        {
-        }
+        var loggingMode = GetOption("fmod/logging_library").AsInt32();
 
         var useLVariantTarget = loggingMode switch
         {
@@ -250,15 +243,7 @@ public partial class FmodExportPlugin : EditorExportPlugin
         FmodDiagnostics.Log("Export: Injected native Objective-C++ AVAudioSession interruption listener.");
 
         // 5. Optional background audio mode in Info.plist
-        var backgroundAudio = false;
-        try
-        {
-            var opt = GetOption("fmod/ios/background_audio");
-            backgroundAudio = opt.AsBool();
-        }
-        catch (Exception)
-        {
-        }
+        var backgroundAudio = GetOption("fmod/ios/background_audio").AsBool();
 
         if (backgroundAudio)
         {

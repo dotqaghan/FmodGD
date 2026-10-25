@@ -32,8 +32,7 @@ public partial class FmodInspectorPlugin : EditorInspectorPlugin
         switch (@object)
         {
             case IFmodEventEmitter emitter:
-                if (name is "EventPath" or "EventGuid")
-                    return true; // Suppress legacy raw fields
+                if (name is "EventPath" or "EventGuid") return true; // Suppress legacy raw fields
 
                 if (name == "InitialParameters")
                 {
@@ -106,49 +105,70 @@ public partial class FmodInspectorPlugin : EditorInspectorPlugin
 
     private static Control? CreatePreviewBar(IFmodEventEmitter emitter)
     {
-        var box = new HBoxContainer
-        {
-            SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
-            Alignment = BoxContainer.AlignmentMode.Center
-        };
-        box.AddThemeConstantOverride("separation", 8);
+        return new FmodPreviewBar(emitter);
+    }
 
-        var playBtn = new Button
-        {
-            Text = "Preview Event",
-            ThemeTypeVariation = "InspectorActionButton",
-            FocusMode = Control.FocusModeEnum.None,
-            TooltipText = "Audition this FMOD event inside the editor"
-        };
+    private sealed partial class FmodPreviewBar : HBoxContainer
+    {
+        private readonly IFmodEventEmitter _emitter;
+        private readonly Button _playBtn;
+        private readonly Button _stopBtn;
 
-        var stopBtn = new Button
+        public FmodPreviewBar(IFmodEventEmitter emitter)
         {
-            Text = "Stop",
-            ThemeTypeVariation = "InspectorActionButton",
-            FocusMode = Control.FocusModeEnum.None,
-            TooltipText = "Stop preview playback"
-        };
+            _emitter = emitter;
+            SizeFlagsHorizontal = SizeFlags.ExpandFill;
+            Alignment = AlignmentMode.Center;
+            AddThemeConstantOverride("separation", 8);
 
-        var baseControl = EditorInterface.Singleton?.GetBaseControl();
-        if (baseControl != null)
-        {
-            playBtn.Icon = baseControl.GetThemeIcon("MainPlay", "EditorIcons");
-            stopBtn.Icon = baseControl.GetThemeIcon("Stop", "EditorIcons");
+            _playBtn = new Button
+            {
+                Text = "Preview Event",
+                ThemeTypeVariation = "InspectorActionButton",
+                FocusMode = FocusModeEnum.None,
+                TooltipText = "Audition this FMOD event inside the editor"
+            };
+
+            _stopBtn = new Button
+            {
+                Text = "Stop",
+                ThemeTypeVariation = "InspectorActionButton",
+                FocusMode = FocusModeEnum.None,
+                TooltipText = "Stop preview playback"
+            };
+
+            var baseControl = EditorInterface.Singleton?.GetBaseControl();
+            if (baseControl != null)
+            {
+                _playBtn.Icon = baseControl.GetThemeIcon("MainPlay", "EditorIcons");
+                _stopBtn.Icon = baseControl.GetThemeIcon("Stop", "EditorIcons");
+            }
+
+            _playBtn.Pressed += OnPlayPressed;
+            _stopBtn.Pressed += OnStopPressed;
+
+            AddChild(_playBtn);
+            AddChild(_stopBtn);
         }
 
-        playBtn.Pressed += () =>
+        private void OnPlayPressed()
         {
-            if (emitter.IsPlaying())
-                emitter.Stop(false);
-            emitter.Play();
-        };
+            if (_emitter.IsPlaying())
+                _emitter.Stop(false);
+            _emitter.Play();
+        }
 
-        stopBtn.Pressed += () => emitter.Stop(false);
+        private void OnStopPressed()
+        {
+            _emitter.Stop(false);
+        }
 
-        box.AddChild(playBtn);
-        box.AddChild(stopBtn);
-
-        return box;
+        public override void _ExitTree()
+        {
+            _playBtn.Pressed -= OnPlayPressed;
+            _stopBtn.Pressed -= OnStopPressed;
+            base._ExitTree();
+        }
     }
 
     private static EditorProperty? CreateStringEditor(string hintString)

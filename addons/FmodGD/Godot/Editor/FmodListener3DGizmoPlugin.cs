@@ -1,4 +1,5 @@
 #if TOOLS
+using System;
 using Godot;
 
 // ReSharper disable once CheckNamespace
@@ -9,6 +10,7 @@ namespace Addons.FmodGD.Editor;
 /// Renders an unscaled billboard icon and visualizes the connection line
 /// to any assigned decoupled AttenuationObject.
 /// </summary>
+[Tool]
 public partial class FmodListener3DGizmoPlugin : EditorNode3DGizmoPlugin
 {
     private static readonly Color LineColor = new(0.7f, 0.4f, 1.0f, 0.85f);

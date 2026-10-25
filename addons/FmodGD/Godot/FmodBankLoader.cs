@@ -125,7 +125,11 @@ public partial class FmodBankLoader : Node
                     if (!LoadAsync)
                         EmitSignal(SignalName.BankLoaded, filePath);
                     else if (FmodServer.Banks.Has(filePath))
-                        Callable.From(() => EmitSignal(SignalName.BankLoaded, filePath)).CallDeferred();
+                        Callable.From(() =>
+                        {
+                            if (IsInstanceValid(this))
+                                EmitSignal(SignalName.BankLoaded, filePath);
+                        }).CallDeferred();
                     else
                         _pendingAsyncLoads.Add(filePath);
                 }
@@ -145,7 +149,11 @@ public partial class FmodBankLoader : Node
         if (_pendingAsyncLoads.Count == 0 && _loadedBankPaths.Count > 0)
         {
             if (LoadAsync)
-                Callable.From(() => EmitSignal(SignalName.AllBanksLoaded)).CallDeferred();
+                Callable.From(() =>
+                {
+                    if (IsInstanceValid(this))
+                        EmitSignal(SignalName.AllBanksLoaded);
+                }).CallDeferred();
             else
                 EmitSignal(SignalName.AllBanksLoaded);
         }

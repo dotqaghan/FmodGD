@@ -1,4 +1,5 @@
 #if TOOLS
+using System;
 using System.Collections.Generic;
 using Godot;
 
@@ -9,6 +10,7 @@ namespace Addons.FmodGD.Editor;
 ///     Gizmo's for FmodEventEmitter3D nodes. Renders an icon, wireframe spheres for Min/Max attenuation distances, and
 ///     handles for when OverrideAttenuation is enabled.
 /// </summary>
+[Tool]
 public partial class FmodEventEmitter3DGizmoPlugin : EditorNode3DGizmoPlugin
 {
     private static readonly Color MinColor = new(0.2f, 0.85f, 1.0f, 0.85f);
@@ -76,10 +78,11 @@ public partial class FmodEventEmitter3DGizmoPlugin : EditorNode3DGizmoPlugin
             var h1 = new Vector3(Mathf.Max(0.01f, max), 0f, 0f);
 
             var handleMat = GetMaterial("handles", gizmo);
-            if (handleMat is not BaseMaterial3D bMat) return;
-            
-            bMat.ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded;
-            gizmo.AddHandles(new[] { h0, h1 }, bMat, new[] { 0, 1 }, false, true);
+            if (handleMat is BaseMaterial3D bMat)
+            {
+                bMat.ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded;
+                gizmo.AddHandles(new[] { h0, h1 }, bMat, new[] { 0, 1 }, false, true);
+            }
         }
     }
 

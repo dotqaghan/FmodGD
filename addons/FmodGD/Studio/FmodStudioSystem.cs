@@ -2072,6 +2072,7 @@ public class FmodStudioSystem : FmodResource
         IsInitialized = false;
 
         if (_handle.Handle == null) return;
+        _ = _handle.SetCallback(null, Fmod.Studio.SystemCallbackType.All);
         _systemRegistry.TryRemove((IntPtr)_handle.Handle, out _);
         var result = _handle.Release();
         FmodException.ThrowIfFailed(result);

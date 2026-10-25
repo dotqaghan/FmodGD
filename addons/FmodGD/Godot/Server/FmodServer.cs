@@ -48,12 +48,12 @@ public partial class FmodServer : Node
     }
 
     private static FmodServer? _instance;
+    private static bool _isShuttingDown;
     private InitState _initState = InitState.NotInitialized;
 
-    static FmodServer()
+    public static void ResetShutdownState()
     {
-        var alc = AssemblyLoadContext.GetLoadContext(typeof(FmodServer).Assembly);
-        if (alc is { IsCollectible: true }) alc.Unloading += _ => Shutdown();
+        _isShuttingDown = false;
     }
 
     private readonly FmodBankManager _banks;
@@ -91,6 +91,8 @@ public partial class FmodServer : Node
     {
         get
         {
+            if (_isShuttingDown) return null;
+
             if (_instance == null)
             {
                 FmodDiagnostics.Log("FmodServer auto-initializing on-demand.");
@@ -108,7 +110,7 @@ public partial class FmodServer : Node
         private set => _instance = value;
     }
 
-    public static bool HasInstance => _instance != null;
+    public static bool HasInstance => _instance != null && !_isShuttingDown;
 
     // Static Subsystem Domains
     public static FmodBankManager Banks => Instance!._banks;
@@ -164,7 +166,11 @@ public partial class FmodServer : Node
             if (_instance.GetParent() == null)
             {
                 _instance.Cleanup();
-                if (GodotObject.IsInstanceValid(_instance)) _instance.Free();
+                if (GodotObject.IsInstanceValid(_instance))
+                {
+                    _instance.QueueFree();
+                    GC.SuppressFinalize(_instance);
+                }
             }
             else
             {
@@ -270,6 +276,26 @@ public partial class FmodServer : Node
         }
     }
 
+    private void OnLiveUpdateConnectedDeferred()
+    {
+        if (_instance == null || !GodotObject.IsInstanceValid(_instance)) return;
+        IsLiveUpdateConnected = true;
+        FmodDiagnostics.Log("FMOD Studio Live Update connected.");
+        _cache.Clear();
+        _buses.Clear();
+        EmitSignal(SignalName.LiveUpdateConnected);
+        OnLiveUpdateConnected?.Invoke();
+    }
+
+    private void OnLiveUpdateDisconnectedDeferred()
+    {
+        if (_instance == null || !GodotObject.IsInstanceValid(_instance)) return;
+        IsLiveUpdateConnected = false;
+        FmodDiagnostics.Log("FMOD Studio Live Update disconnected.");
+        EmitSignal(SignalName.LiveUpdateDisconnected);
+        OnLiveUpdateDisconnected?.Invoke();
+    }
+
     private static class IosInterruptionBridge
     {
         [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
@@ -342,28 +368,14 @@ public partial class FmodServer : Node
             // Wire LiveUpdate connection callbacks
             FmodStudioSystem.LiveUpdateConnected += _ =>
             {
-                Callable.From(() =>
-                {
-                    if (_instance == null) return;
-                    IsLiveUpdateConnected = true;
-                    FmodDiagnostics.Log("FMOD Studio Live Update connected.");
-                    _cache.Clear();
-                    _buses.Clear();
-                    EmitSignal(SignalName.LiveUpdateConnected);
-                    OnLiveUpdateConnected?.Invoke();
-                }).CallDeferred();
+                if (_instance != null && GodotObject.IsInstanceValid(_instance))
+                    _instance.CallDeferred(MethodName.OnLiveUpdateConnectedDeferred);
             };
 
             FmodStudioSystem.LiveUpdateDisconnected += _ =>
             {
-                Callable.From(() =>
-                {
-                    if (_instance == null) return;
-                    IsLiveUpdateConnected = false;
-                    FmodDiagnostics.Log("FMOD Studio Live Update disconnected.");
-                    EmitSignal(SignalName.LiveUpdateDisconnected);
-                    OnLiveUpdateDisconnected?.Invoke();
-                }).CallDeferred();
+                if (_instance != null && GodotObject.IsInstanceValid(_instance))
+                    _instance.CallDeferred(MethodName.OnLiveUpdateDisconnectedDeferred);
             };
         }
         catch (Exception ex)
@@ -606,10 +618,10 @@ public partial class FmodServer : Node
         Diagnostics.CleanupErrorHandling(CoreSystem);
         Diagnostics.Cleanup();
         SpatialTracker.Clear();
-        Banks.Clear();
+        _banks.Clear();
         _cache.Clear();
-        Buses.Clear();
-        Listeners.Clear();
+        _buses.Clear();
+        _listeners.Clear();
         _dialogue.Cleanup();
 
         if (FmodStudioSystem is { IsDisposed: false })
@@ -618,9 +630,12 @@ public partial class FmodServer : Node
             {
                 FmodStudioSystem.UnloadAll();
                 FmodStudioSystem.FlushCommands();
+                FmodStudioSystem.FlushSampleLoading();
                 FmodStudioSystem.Update();
             }
             catch (FmodException) { }
+
+            CoreSystem?.ClearFileSystemCallbacks();
 
             FmodStudioSystem.Dispose();
             FmodStudioSystem = null!;
@@ -654,6 +669,8 @@ public partial class FmodServer : Node
 
     public static void Shutdown()
     {
+        _isShuttingDown = true;
+
         if (_instance == null) return;
         var inst = _instance;
         _instance = null;
@@ -662,14 +679,18 @@ public partial class FmodServer : Node
         OnLiveUpdateConnected = null;
         OnLiveUpdateDisconnected = null;
 
+#if TOOLS
+        FmodProjectService.InvalidateCache();
+#endif
+
         inst.Cleanup();
 
         if (GodotObject.IsInstanceValid(inst))
         {
-            if (inst.IsInsideTree())
-                inst.QueueFree();
-            else
-                inst.Free();
+            if (inst.GetParent() != null)
+                inst.GetParent().RemoveChild(inst);
+            inst.QueueFree();
+            GC.SuppressFinalize(inst);
         }
 
         FmodDiagnostics.Log("FmodServer shut down.");

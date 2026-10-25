@@ -1563,11 +1563,7 @@ public class FmodEventInstance : FmodResource
         if (_activeInjectedSound != null)
         {
             if (_autoReleaseProgrammerSound)
-                try { _activeInjectedSound.Dispose(); }
-                catch
-                {
-                    // ignored
-                }
+                _activeInjectedSound.Dispose();
 
             _activeInjectedSound = null;
         }
@@ -1699,13 +1695,7 @@ public class FmodEventInstance : FmodResource
         if (_activeInjectedSound != null)
         {
             if (_autoReleaseProgrammerSound)
-            {
-                try { _activeInjectedSound.Dispose(); }
-                catch
-                {
-                    // ignored
-                }
-            }
+                _activeInjectedSound.Dispose();
             _activeInjectedSound = null;
         }
         _audioTableKey = null;

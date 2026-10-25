@@ -267,7 +267,7 @@ public partial class FmodEditorPropertyEventReference : FmodEditorPropertyBase
         if (FmodServer.Instance == null || !FmodServer.Instance.IsInitialized || string.IsNullOrEmpty(path))
             return;
 
-        var res = FmodServer.Cache.GetEventDescription(new FmodEventReference(path), out var desc);
+        var res = FmodServer.Cache.GetEventDescription(path, out var desc);
         if (res != Fmod.Result.Ok || desc == null) return;
 
         try
@@ -295,7 +295,7 @@ public partial class FmodEditorPropertyEventReference : FmodEditorPropertyBase
         }
         catch (FmodException)
         {
-            var res = FmodServer.Cache.GetEventDescription(new FmodEventReference("", guidStr), out var desc);
+            var res = FmodServer.Cache.GetEventDescription(guidStr, out var desc);
             if (res == Fmod.Result.Ok && desc != null)
                 try
                 {
@@ -366,8 +366,7 @@ public partial class FmodEditorPropertyEventReference : FmodEditorPropertyBase
         if (string.IsNullOrEmpty(_currentPath) && string.IsNullOrEmpty(_currentGuid))
             return;
 
-        var tempRef = new FmodEventReference(_currentPath, _currentGuid);
-        var result = FmodServer.Cache.GetEventDescription(tempRef, out var desc);
+        var result = FmodServer.Cache.GetEventDescription(_currentPath, _currentGuid, out var desc);
         if (result != Fmod.Result.Ok || desc == null) return;
 
         string realPath;
@@ -422,8 +421,7 @@ public partial class FmodEditorPropertyEventReference : FmodEditorPropertyBase
             return;
         }
 
-        var eventRef = new FmodEventReference(_currentPath, _currentGuid);
-        var result = FmodServer.Cache.GetEventDescription(eventRef, out var desc);
+        var result = FmodServer.Cache.GetEventDescription(_currentPath, _currentGuid, out var desc);
 
         if (result == Fmod.Result.Ok && desc != null)
             try

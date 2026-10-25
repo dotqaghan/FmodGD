@@ -37,8 +37,37 @@ public sealed class FmodDiagnostics
     private static FmodDiagnostics? _activeInstance;
 
     private static readonly ConcurrentQueue<FmodLogEntry> _fallbackQueue = new();
+
+    private static readonly StringName[] KnownMonitorIds =
+    [
+        "FMOD/CPU/Total (%)",
+        "FMOD/CPU/DSP (%)",
+        "FMOD/CPU/Geometry (%)",
+        "FMOD/CPU/Stream (%)",
+        "FMOD/CPU/Core Update (%)",
+        "FMOD/CPU/Studio (%)",
+        "FMOD/CPU/Convolution 1 (%)",
+        "FMOD/CPU/Convolution 2 (%)",
+        "FMOD/Memory/Currently Allocated (MB)",
+        "FMOD/Memory/Peak Allocated (MB)",
+        "FMOD/Channels/Real Playing",
+        "FMOD/Channels/Total Playing",
+        "FMOD/File/Sample Read Rate (KB/s)",
+        "FMOD/File/Stream Read Rate (KB/s)",
+        "FMOD/File/Sample Bytes Read (MB)",
+        "FMOD/File/Stream Bytes Read (MB)",
+        "FMOD/File/Other Bytes Read (MB)",
+        "FMOD/Studio/Command Queue (KB)",
+        "FMOD/Studio/Command Queue Peak (KB)",
+        "FMOD/Studio/Command Queue Stalls",
+        "FMOD/Studio/Active Instances",
+        "FMOD/Studio/Loaded Banks"
+    ];
+
     private readonly Lock _enqueueLock = new();
     private readonly ConcurrentQueue<FmodLogEntry> _pendingLogs = new();
+
+    private readonly List<StringName> _registeredMonitors = [];
     private int _consecutiveRepeatCount;
     private string? _lastEnqueuedMessage;
 
@@ -48,8 +77,6 @@ public sealed class FmodDiagnostics
     {
         _activeInstance ??= this;
     }
-
-    private readonly List<StringName> _registeredMonitors = [];
 
     public FmodPerformanceData PerformanceData { get; } = new();
 
@@ -196,12 +223,14 @@ public sealed class FmodDiagnostics
         while (_fallbackQueue.TryDequeue(out var fallbackEntry)) EnqueueLog(fallbackEntry.Level, fallbackEntry.Message);
 
         lock (_enqueueLock)
+        {
             if (_consecutiveRepeatCount > 0)
             {
                 var repeatMsg = $"[FMOD] (Previous message repeated {_consecutiveRepeatCount} times)";
                 _pendingLogs.Enqueue(new FmodLogEntry(FmodLogLevel.Log, repeatMsg));
                 _consecutiveRepeatCount = 0;
             }
+        }
 
         while (_pendingLogs.TryDequeue(out var entry))
             switch (entry.Level)
@@ -397,44 +426,45 @@ public sealed class FmodDiagnostics
 
         try
         {
-            void AddMonitor(StringName id, Callable getter)
+            void AddMonitor(StringName id, StringName metric)
             {
                 if (Performance.HasCustomMonitor(id)) return;
-                Performance.AddCustomMonitor(id, getter);
+                using var args = new Godot.Collections.Array { metric };
+                Performance.AddCustomMonitor(id, new Callable(PerformanceData, FmodPerformanceData.MethodName.GetMetric), args);
                 _registeredMonitors.Add(id);
             }
 
             // CPU (%)
-            AddMonitor("FMOD/CPU/Total (%)", Callable.From(() => PerformanceData.TotalCpu));
-            AddMonitor("FMOD/CPU/DSP (%)", Callable.From(() => PerformanceData.Dsp));
-            AddMonitor("FMOD/CPU/Geometry (%)", Callable.From(() => PerformanceData.Geometry));
-            AddMonitor("FMOD/CPU/Stream (%)", Callable.From(() => PerformanceData.Stream));
-            AddMonitor("FMOD/CPU/Core Update (%)", Callable.From(() => PerformanceData.Update));
-            AddMonitor("FMOD/CPU/Studio (%)", Callable.From(() => PerformanceData.Studio));
-            AddMonitor("FMOD/CPU/Convolution 1 (%)", Callable.From(() => PerformanceData.Convolution1));
-            AddMonitor("FMOD/CPU/Convolution 2 (%)", Callable.From(() => PerformanceData.Convolution2));
+            AddMonitor("FMOD/CPU/Total (%)", "TotalCpu");
+            AddMonitor("FMOD/CPU/DSP (%)", "Dsp");
+            AddMonitor("FMOD/CPU/Geometry (%)", "Geometry");
+            AddMonitor("FMOD/CPU/Stream (%)", "Stream");
+            AddMonitor("FMOD/CPU/Core Update (%)", "Update");
+            AddMonitor("FMOD/CPU/Studio (%)", "Studio");
+            AddMonitor("FMOD/CPU/Convolution 1 (%)", "Convolution1");
+            AddMonitor("FMOD/CPU/Convolution 2 (%)", "Convolution2");
 
             // Memory (MB)
-            AddMonitor("FMOD/Memory/Currently Allocated (MB)", Callable.From(() => PerformanceData.CurrentlyAllocatedMb));
-            AddMonitor("FMOD/Memory/Peak Allocated (MB)", Callable.From(() => PerformanceData.PeakAllocatedMb));
+            AddMonitor("FMOD/Memory/Currently Allocated (MB)", "CurrentlyAllocatedMb");
+            AddMonitor("FMOD/Memory/Peak Allocated (MB)", "PeakAllocatedMb");
 
             // Channels
-            AddMonitor("FMOD/Channels/Real Playing", Callable.From(() => PerformanceData.RealChannelsPlaying));
-            AddMonitor("FMOD/Channels/Total Playing", Callable.From(() => PerformanceData.ChannelsPlaying));
+            AddMonitor("FMOD/Channels/Real Playing", "RealChannelsPlaying");
+            AddMonitor("FMOD/Channels/Total Playing", "ChannelsPlaying");
 
             // File I/O
-            AddMonitor("FMOD/File/Sample Read Rate (KB/s)", Callable.From(() => PerformanceData.SampleReadRateKb));
-            AddMonitor("FMOD/File/Stream Read Rate (KB/s)", Callable.From(() => PerformanceData.StreamReadRateKb));
-            AddMonitor("FMOD/File/Sample Bytes Read (MB)", Callable.From(() => PerformanceData.SampleBytesReadMb));
-            AddMonitor("FMOD/File/Stream Bytes Read (MB)", Callable.From(() => PerformanceData.StreamBytesReadMb));
-            AddMonitor("FMOD/File/Other Bytes Read (MB)", Callable.From(() => PerformanceData.OtherBytesReadMb));
+            AddMonitor("FMOD/File/Sample Read Rate (KB/s)", "SampleReadRateKb");
+            AddMonitor("FMOD/File/Stream Read Rate (KB/s)", "StreamReadRateKb");
+            AddMonitor("FMOD/File/Sample Bytes Read (MB)", "SampleBytesReadMb");
+            AddMonitor("FMOD/File/Stream Bytes Read (MB)", "StreamBytesReadMb");
+            AddMonitor("FMOD/File/Other Bytes Read (MB)", "OtherBytesReadMb");
 
             // Studio
-            AddMonitor("FMOD/Studio/Command Queue (KB)", Callable.From(() => PerformanceData.CommandQueueUsageKb));
-            AddMonitor("FMOD/Studio/Command Queue Peak (KB)", Callable.From(() => PerformanceData.CommandQueuePeakKb));
-            AddMonitor("FMOD/Studio/Command Queue Stalls", Callable.From(() => PerformanceData.CommandQueueStalls));
-            AddMonitor("FMOD/Studio/Active Instances", Callable.From(() => PerformanceData.ActiveInstances));
-            AddMonitor("FMOD/Studio/Loaded Banks", Callable.From(() => PerformanceData.LoadedBanks));
+            AddMonitor("FMOD/Studio/Command Queue (KB)", "CommandQueueUsageKb");
+            AddMonitor("FMOD/Studio/Command Queue Peak (KB)", "CommandQueuePeakKb");
+            AddMonitor("FMOD/Studio/Command Queue Stalls", "CommandQueueStalls");
+            AddMonitor("FMOD/Studio/Active Instances", "ActiveInstances");
+            AddMonitor("FMOD/Studio/Loaded Banks", "LoadedBanks");
         }
         catch (Exception ex)
         {
@@ -442,54 +472,17 @@ public sealed class FmodDiagnostics
         }
     }
 
-    private static readonly StringName[] KnownMonitorIds =
-    [
-        "FMOD/CPU/Total (%)",
-        "FMOD/CPU/DSP (%)",
-        "FMOD/CPU/Geometry (%)",
-        "FMOD/CPU/Stream (%)",
-        "FMOD/CPU/Core Update (%)",
-        "FMOD/CPU/Studio (%)",
-        "FMOD/CPU/Convolution 1 (%)",
-        "FMOD/CPU/Convolution 2 (%)",
-        "FMOD/Memory/Currently Allocated (MB)",
-        "FMOD/Memory/Peak Allocated (MB)",
-        "FMOD/Channels/Real Playing",
-        "FMOD/Channels/Total Playing",
-        "FMOD/File/Sample Read Rate (KB/s)",
-        "FMOD/File/Stream Read Rate (KB/s)",
-        "FMOD/File/Sample Bytes Read (MB)",
-        "FMOD/File/Stream Bytes Read (MB)",
-        "FMOD/File/Other Bytes Read (MB)",
-        "FMOD/Studio/Command Queue (KB)",
-        "FMOD/Studio/Command Queue Peak (KB)",
-        "FMOD/Studio/Command Queue Stalls",
-        "FMOD/Studio/Active Instances",
-        "FMOD/Studio/Loaded Banks"
-    ];
-
     internal void RemoveMonitors()
     {
-        try
-        {
-            foreach (var id in _registeredMonitors)
-            {
-                if (Performance.HasCustomMonitor(id))
-                    Performance.RemoveCustomMonitor(id);
-            }
+        foreach (var id in _registeredMonitors)
+            if (Performance.HasCustomMonitor(id))
+                Performance.RemoveCustomMonitor(id);
 
-            _registeredMonitors.Clear();
+        _registeredMonitors.Clear();
 
-            foreach (var id in KnownMonitorIds)
-            {
-                if (Performance.HasCustomMonitor(id))
-                    Performance.RemoveCustomMonitor(id);
-            }
-        }
-        catch (Exception)
-        {
-            // Ignored during cleanup
-        }
+        foreach (var id in KnownMonitorIds)
+            if (Performance.HasCustomMonitor(id))
+                Performance.RemoveCustomMonitor(id);
     }
 
     public void ShowDebugHud(Node parent, FmodServer.ScreenPosition pos, int fontSize)
@@ -528,13 +521,17 @@ public sealed class FmodDiagnostics
     {
         if (DebugHud != null && GodotObject.IsInstanceValid(DebugHud))
         {
+            DebugHud.GetParent()?.RemoveChild(DebugHud);
             DebugHud.QueueFree();
+            GC.SuppressFinalize(DebugHud);
             DebugHud = null;
         }
 
         IsDebugOverlayEnabled = false;
 
         RemoveMonitors();
+        PerformanceData.Dispose();
+
         try
         {
             FmodSystem.DebugInitialize(Fmod.DebugFlags.LevelNone);

@@ -118,9 +118,10 @@ public sealed class FmodBankWatcher : IDisposable
     private void UpdateWatchPath()
     {
         var targetPath = GetConfiguredBanksPath();
-        if (targetPath == WatchedPath && _watcher != null) return;
+        if (targetPath == WatchedPath && (_watcher != null || string.IsNullOrEmpty(targetPath) || !Directory.Exists(targetPath))) return;
 
         Stop();
+        WatchedPath = targetPath;
 
         if (string.IsNullOrEmpty(targetPath) || !Directory.Exists(targetPath))
         {

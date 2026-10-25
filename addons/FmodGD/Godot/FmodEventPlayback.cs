@@ -1037,7 +1037,7 @@ public class FmodEventPlayback
         {
             try
             {
-                var res = FmodServer.Cache.GetEventDescription(new FmodEventReference("", EventGuid), out var desc);
+                var res = FmodServer.Cache.GetEventDescription(EventGuid, out var desc);
                 if (res == Fmod.Result.Ok && desc != null) path = desc.Path;
             }
             catch (FmodException)

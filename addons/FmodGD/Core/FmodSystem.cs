@@ -72,6 +72,17 @@ public class FmodSystem : FmodResource
     private IFmodFileSystem? _managedFileSystem;
     private static IFmodFileSystem? _defaultFileSystem;
 
+    public unsafe void ClearFileSystemCallbacks()
+    {
+        _defaultFileSystem = null;
+        _managedFileSystem = null;
+        _fileHandleMap.Clear();
+        if (_handle.Handle != null)
+        {
+            _ = _handle.SetFileSystem(null, null, null, null, null, null, -1);
+        }
+    }
+
     internal static void ClearFileSystem()
     {
         _defaultFileSystem = null;
@@ -347,6 +358,8 @@ public class FmodSystem : FmodResource
         unsafe
         {
             if (_handle.Handle == null) return;
+            _ = _handle.SetCallback(null, Fmod.SystemCallbackType.All);
+            _ = _handle.SetFileSystem(null, null, null, null, null, null, -1);
             _systemRegistry.TryRemove((IntPtr)_handle.Handle, out _);
         }
 

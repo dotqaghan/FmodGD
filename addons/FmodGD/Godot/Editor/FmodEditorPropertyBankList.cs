@@ -645,10 +645,8 @@ public partial class FmodEditorPropertyBankList : EditorProperty
 
     private void OnBanksReloaded()
     {
-        Callable.From(() =>
-        {
-            if (IsInstanceValid(this)) _UpdateProperty();
-        }).CallDeferred();
+        if (IsInstanceValid(this))
+            CallDeferred(MethodName._UpdateProperty);
     }
 
     #region Row Reordering

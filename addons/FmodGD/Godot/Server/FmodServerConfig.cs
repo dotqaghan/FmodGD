@@ -268,19 +268,14 @@ public static class FmodServerConfig
 
         // 2. On Android, native libraries reside in the app's native library directory and are loaded by filename
         if (OperatingSystem.IsAndroid()) return fileName;
-        try
+
+        var exePath = OS.GetExecutablePath();
+        var exeDir = !string.IsNullOrEmpty(exePath) ? exePath.GetBaseDir() : null;
+        if (!string.IsNullOrEmpty(exeDir))
         {
-            var exePath = OS.GetExecutablePath();
-            if (!string.IsNullOrEmpty(exePath))
-            {
-                var exeDir = exePath.GetBaseDir();
-                var exeCandidate = Path.Combine(exeDir, fileName);
-                if (File.Exists(exeCandidate))
-                    return exeCandidate;
-            }
-        }
-        catch (Exception)
-        {
+            var exeCandidate = Path.Combine(exeDir, fileName);
+            if (File.Exists(exeCandidate))
+                return exeCandidate;
         }
 
         // 3. Check AppContext.BaseDirectory
@@ -291,34 +286,19 @@ public static class FmodServerConfig
                 return fallbackPath;
 
             // 4. Check parent of AppContext (data_<app>_<platform>_<arch>/..)
-            try
-            {
-                var parentCandidate = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", fileName));
-                if (File.Exists(parentCandidate))
-                    return parentCandidate;
-            }
-            catch (Exception)
-            {
-            }
+            var parentCandidate = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", fileName));
+            if (File.Exists(parentCandidate))
+                return parentCandidate;
         }
 
         // 5. macOS app bundle directories
-        if (OS.GetName() == "macOS")
-            try
-            {
-                var exePath = OS.GetExecutablePath();
-                if (!string.IsNullOrEmpty(exePath))
-                {
-                    var exeDir = exePath.GetBaseDir();
-                    var fwCandidate = Path.GetFullPath(Path.Combine(exeDir, "..", "Frameworks", fileName));
-                    if (File.Exists(fwCandidate)) return fwCandidate;
-                    var piCandidate = Path.GetFullPath(Path.Combine(exeDir, "..", "PlugIns", fileName));
-                    if (File.Exists(piCandidate)) return piCandidate;
-                }
-            }
-            catch (Exception)
-            {
-            }
+        if (OS.GetName() == "macOS" && !string.IsNullOrEmpty(exeDir))
+        {
+            var fwCandidate = Path.GetFullPath(Path.Combine(exeDir, "..", "Frameworks", fileName));
+            if (File.Exists(fwCandidate)) return fwCandidate;
+            var piCandidate = Path.GetFullPath(Path.Combine(exeDir, "..", "PlugIns", fileName));
+            if (File.Exists(piCandidate)) return piCandidate;
+        }
 
         return absolutePath;
     }
