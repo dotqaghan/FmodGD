@@ -155,7 +155,7 @@ public partial class FmodDebugHud : CanvasLayer
 
         _closeButton = new Button
         {
-            Text = "✕",
+            Text = "X",
             Flat = true,
             FocusMode = Control.FocusModeEnum.None,
             CustomMinimumSize = new Vector2(20, 20),

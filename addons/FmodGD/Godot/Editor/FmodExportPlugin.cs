@@ -13,6 +13,8 @@ namespace Addons.FmodGD.Editor;
 [Tool]
 public partial class FmodExportPlugin : EditorExportPlugin
 {
+    // required according to https://www.fmod.com/docs/2.04/api/platforms-ios.html#handling-interruptions
+    // godot to my knowledge does not offer any other way to address this.
     private const string IosInterruptionBridgeCode = """
 
                                                      #import <Foundation/Foundation.h>
@@ -147,7 +149,7 @@ public partial class FmodExportPlugin : EditorExportPlugin
                 archTag = "arm32";
 
             // Only export L variants when logging target is enabled, and normal variants otherwise
-            var isLVariant = nameWithoutExt.EndsWith("L");
+            var isLVariant = nameWithoutExt.EndsWith('L');
             if (useLVariantTarget != isLVariant)
                 continue;
 
@@ -174,7 +176,7 @@ public partial class FmodExportPlugin : EditorExportPlugin
             var resPath = ProjectSettings.LocalizePath(file);
             var tags = archTag != null ? new[] { osTag, archTag } : new[] { osTag };
             AddSharedObject(resPath, tags, "");
-            FmodDiagnostics.Log($"Export: Registered shared object: {resPath} with tags [{string.Join(", ", tags)}]");
+            FmodDiagnostics.LogInfo($"Export: Registered shared object: {resPath} with tags [{string.Join(", ", tags)}]");
         }
     }
 
@@ -206,8 +208,8 @@ public partial class FmodExportPlugin : EditorExportPlugin
         if (!string.IsNullOrEmpty(coreLibPath))
         {
             var resPath = ProjectSettings.LocalizePath(coreLibPath);
-            AddStaticLibrary(resPath);
-            FmodDiagnostics.Log($"Export: Registered iOS static library: {resPath}");
+            AddAppleEmbeddedPlatformProjectStaticLib(resPath);
+            FmodDiagnostics.LogInfo($"Export: Registered iOS static library: {resPath}");
         }
         else
         {
@@ -219,8 +221,8 @@ public partial class FmodExportPlugin : EditorExportPlugin
         if (!string.IsNullOrEmpty(studioLibPath))
         {
             var resPath = ProjectSettings.LocalizePath(studioLibPath);
-            AddStaticLibrary(resPath);
-            FmodDiagnostics.Log($"Export: Registered iOS static library: {resPath}");
+            AddAppleEmbeddedPlatformProjectStaticLib(resPath);
+            FmodDiagnostics.LogInfo($"Export: Registered iOS static library: {resPath}");
         }
         else
         {
@@ -229,30 +231,32 @@ public partial class FmodExportPlugin : EditorExportPlugin
         }
 
         // 2. Link required Apple system frameworks
-        AddFramework("AudioToolbox");
-        AddFramework("AVFoundation");
-        AddFramework("CoreAudio");
-        FmodDiagnostics.Log("Export: Registered iOS system frameworks (AudioToolbox, AVFoundation, CoreAudio).");
+        AddAppleEmbeddedPlatformFramework("AudioToolbox");
+        AddAppleEmbeddedPlatformFramework("AVFoundation");
+        AddAppleEmbeddedPlatformFramework("CoreAudio");
+        FmodDiagnostics.LogInfo("Export: Registered iOS system frameworks (AudioToolbox, AVFoundation, CoreAudio).");
 
         // 3. Force-load linker flag to prevent dead-code stripping of unmanaged FMOD C functions
-        AddLinkerFlags("-Wl,-all_load");
-        FmodDiagnostics.Log("Export: Added linker flags '-Wl,-all_load' for iOS static archive retention.");
+        AddAppleEmbeddedPlatformLinkerFlags("-Wl,-all_load");
+        FmodDiagnostics.LogInfo("Export: Added linker flags '-Wl,-all_load' for iOS static archive retention.");
 
         // 4. Injected Objective-C++ interruption bridge
-        AddCppCode(IosInterruptionBridgeCode);
-        FmodDiagnostics.Log("Export: Injected native Objective-C++ AVAudioSession interruption listener.");
+        AddAppleEmbeddedPlatformCppCode(IosInterruptionBridgeCode);
+        FmodDiagnostics.LogInfo("Export: Injected native Objective-C++ AVAudioSession interruption listener.");
 
         // 5. Optional background audio mode in Info.plist
         var backgroundAudio = GetOption("fmod/ios/background_audio").AsBool();
 
         if (backgroundAudio)
         {
-            const string bgAudioPlist = @"<key>UIBackgroundModes</key>
-<array>
-    <string>audio</string>
-</array>";
-            AddPlistContent(bgAudioPlist);
-            FmodDiagnostics.Log("Export: Injected UIBackgroundModes: audio into iOS Info.plist.");
+            const string bgAudioPlist = """
+                                        <key>UIBackgroundModes</key>
+                                        <array>
+                                            <string>audio</string>
+                                        </array>
+                                        """;
+            AddAppleEmbeddedPlatformPlistContent(bgAudioPlist);
+            FmodDiagnostics.LogInfo("Export: Injected UIBackgroundModes: audio into iOS Info.plist.");
         }
     }
 
@@ -320,7 +324,7 @@ public partial class FmodExportPlugin : EditorExportPlugin
 
                     var fileData = File.ReadAllBytes(bankFile);
                     AddFile(resPath, fileData, false);
-                    FmodDiagnostics.Log($"Export: Embedded bank in .pck: {resPath} ({fileData.Length} bytes)");
+                    FmodDiagnostics.LogInfo($"Export: Embedded bank in .pck: {resPath} ({fileData.Length} bytes)");
                 }
             }
             else
@@ -339,12 +343,12 @@ public partial class FmodExportPlugin : EditorExportPlugin
                     if (destFileDir != null && !Directory.Exists(destFileDir)) Directory.CreateDirectory(destFileDir);
 
                     File.Copy(bankFile, destFile, true);
-                    FmodDiagnostics.Log($"Export: Copied bank file to export directory: {destFile}");
+                    FmodDiagnostics.LogInfo($"Export: Copied bank file to export directory: {destFile}");
 
                     if (isIos)
                     {
-                        AddBundleFile(destFile);
-                        FmodDiagnostics.Log($"Export: Added iOS bundle resource: {destFile}");
+                        AddAppleEmbeddedPlatformBundleFile(destFile);
+                        FmodDiagnostics.LogInfo($"Export: Added iOS bundle resource: {destFile}");
                     }
                 }
             }
@@ -355,42 +359,12 @@ public partial class FmodExportPlugin : EditorExportPlugin
         }
     }
 
-    private void AddStaticLibrary(string path)
-    {
-        AddAppleEmbeddedPlatformProjectStaticLib(path);
-    }
-
-    private void AddFramework(string path)
-    {
-        AddAppleEmbeddedPlatformFramework(path);
-    }
-
-    private void AddLinkerFlags(string flags)
-    {
-        AddAppleEmbeddedPlatformLinkerFlags(flags);
-    }
-
-    private void AddCppCode(string code)
-    {
-        AddAppleEmbeddedPlatformCppCode(code);
-    }
-
-    private void AddBundleFile(string path)
-    {
-        AddAppleEmbeddedPlatformBundleFile(path);
-    }
-
-    private void AddPlistContent(string plist)
-    {
-        AddAppleEmbeddedPlatformPlistContent(plist);
-    }
-
     public override string[] _GetAndroidLibraries(EditorExportPlatform platform, bool debug)
     {
         var aarPath = "res://addons/FmodGD/Bin/Android/fmodgd-android.aar";
         if (FileAccess.FileExists(aarPath))
         {
-            FmodDiagnostics.Log($"Export: Registered Android Plugin AAR: {aarPath}");
+            FmodDiagnostics.LogInfo($"Export: Registered Android Plugin AAR: {aarPath}");
             return [aarPath];
         }
 
@@ -398,7 +372,7 @@ public partial class FmodExportPlugin : EditorExportPlugin
         if (!FileAccess.FileExists(jarPath)) jarPath = "res://addons/FmodGD/Bin/Android/core/lib/fmod.jar";
         if (!FileAccess.FileExists(jarPath)) return [];
 
-        FmodDiagnostics.Log($"Export: Registered Android JAR fallback: {jarPath}");
+        FmodDiagnostics.LogInfo($"Export: Registered Android JAR fallback: {jarPath}");
         return [jarPath];
     }
 

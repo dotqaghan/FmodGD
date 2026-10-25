@@ -161,12 +161,12 @@ public partial class FmodPlugin : EditorPlugin, ISerializationListener
         Teardown();
     }
 
+    // the verbose shutdown logic was me getting desperate to fix a segfault on shutdown
     private void Teardown()
     {
         if (_isTornDown) return;
         _isTornDown = true;
 
-        // 1. Pure C# background watcher thread cleanup
         if (_bankWatcher != null)
         {
             _bankWatcher.Stop();
@@ -174,7 +174,6 @@ public partial class FmodPlugin : EditorPlugin, ISerializationListener
             _bankWatcher = null;
         }
 
-        // 2. Explorer window cleanup
         if (_explorerWindow != null)
         {
             if (IsInstanceValid(_explorerWindow))
@@ -186,7 +185,6 @@ public partial class FmodPlugin : EditorPlugin, ISerializationListener
             _explorerWindow = null;
         }
 
-        // 3. Toolbar button cleanup
         if (_toolbarButton != null)
         {
             if (IsInstanceValid(_toolbarButton))
@@ -200,7 +198,6 @@ public partial class FmodPlugin : EditorPlugin, ISerializationListener
             _toolbarButton = null;
         }
 
-        // 4. Godot EditorPlugin registrations (must be guarded by GodotObject.IsInstanceValid(this))
         if (IsInstanceValid(this))
         {
             RemoveToolMenuItem("FMOD: Refresh Banks");
@@ -249,10 +246,8 @@ public partial class FmodPlugin : EditorPlugin, ISerializationListener
             _exportPlugin = null;
         }
 
-        // 5. Shutdown FmodServer runtime (stops audio, drops monitors, releases studio/core native systems)
         FmodServer.Shutdown();
 
-        // 6. Flush pending garbage collections and finalizers on the main thread while CSharpLanguage is still alive
         GC.Collect();
         GC.WaitForPendingFinalizers();
         GC.Collect();
@@ -268,7 +263,7 @@ public partial class FmodPlugin : EditorPlugin, ISerializationListener
     private void OnRefreshBanksMenuPressed()
     {
         FmodServer.Instance?.RefreshBanks();
-        FmodDiagnostics.Log("Manual bank refresh triggered via Tools menu.");
+        FmodDiagnostics.LogInfo("Manual bank refresh triggered via Tools menu.");
     }
 
     private void OnToolbarButtonPressed()

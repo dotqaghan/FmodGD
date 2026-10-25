@@ -403,7 +403,7 @@ public partial class FmodEditorPropertyEventReference : FmodEditorPropertyBase
             emitter.EventGuid = realGuid;
         }
 
-        FmodDiagnostics.Log(
+        FmodDiagnostics.LogInfo(
             $"Auto-healed event reference: '{(pathDrift ? $"{oldPath} -> {realPath}" : realPath)}' ({realGuid})");
     }
 

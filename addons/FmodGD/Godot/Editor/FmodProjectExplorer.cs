@@ -1208,7 +1208,7 @@ public partial class FmodProjectExplorer : AcceptDialog
     {
         var result = FmodCodeGenerator.GenerateConstantsFile();
         if (result.Success)
-            FmodDiagnostics.Log(result.Message);
+            FmodDiagnostics.LogInfo(result.Message);
         else
             FmodDiagnostics.LogError(result.Message);
     }

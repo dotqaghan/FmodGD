@@ -257,7 +257,7 @@ public sealed class FmodBankManager(Func<FmodStudioSystem?> studioProvider)
             if (FileAccess.FileExists(newPath) || File.Exists(newPath))
             {
                 for (var i = 0; i < refCount; i++) Load(newPath, loadSamples);
-                FmodDiagnostics.Log($"Swapped localized bank '{Path.GetFileName(oldPath)}' -> '{newFileName}'.");
+                FmodDiagnostics.LogInfo($"Swapped localized bank '{Path.GetFileName(oldPath)}' -> '{newFileName}'.");
             }
             else
             {
@@ -356,7 +356,7 @@ public sealed class FmodBankManager(Func<FmodStudioSystem?> studioProvider)
                 _persistentBanks.Add(bankPath);
             }
 
-            FmodDiagnostics.Log($"Loaded bank: {Path.GetFileName(bankPath)}");
+            FmodDiagnostics.LogInfo($"Loaded bank: {Path.GetFileName(bankPath)}");
         }
         catch (FmodException ex)
         {
@@ -375,7 +375,7 @@ public sealed class FmodBankManager(Func<FmodStudioSystem?> studioProvider)
         var studio = Studio;
         if (studio == null || studio.IsDisposed || AreMasterBanksLoaded) return;
 
-        FmodDiagnostics.Log("Loading Master banks");
+        FmodDiagnostics.LogInfo("Loading Master banks");
 
         var basePath = BasePath.TrimEnd('/');
 
@@ -463,7 +463,7 @@ public sealed class FmodBankManager(Func<FmodStudioSystem?> studioProvider)
             if (masterPath != null && _persistentBanks.Contains(masterPath))
             {
                 AreMasterBanksLoaded = true;
-                FmodDiagnostics.Log("Master banks loaded successfully. System updated.");
+                FmodDiagnostics.LogInfo("Master banks loaded successfully. System updated.");
             }
             else
             {
@@ -477,7 +477,7 @@ public sealed class FmodBankManager(Func<FmodStudioSystem?> studioProvider)
         var studio = Studio;
         if (studio == null || studio.IsDisposed || AreMasterBanksLoaded) return;
 
-        FmodDiagnostics.Log("Loading all banks");
+        FmodDiagnostics.LogInfo("Loading all banks");
 
         var basePath = BasePath.TrimEnd('/');
         var dir = DirAccess.Open(basePath);
@@ -487,7 +487,7 @@ public sealed class FmodBankManager(Func<FmodStudioSystem?> studioProvider)
             dir = DirAccess.Open(fallback);
             if (dir == null)
             {
-                FmodDiagnostics.Log(
+                FmodDiagnostics.LogInfo(
                     $"Banks directory not found: {basePath} (and fallback {fallback} also not found)");
                 return;
             }
@@ -517,7 +517,7 @@ public sealed class FmodBankManager(Func<FmodStudioSystem?> studioProvider)
             AreMasterBanksLoaded = true;
         }
 
-        FmodDiagnostics.Log($"All banks loaded successfully from {basePath}. System updated.");
+        FmodDiagnostics.LogInfo($"All banks loaded successfully from {basePath}. System updated.");
     }
 
     private bool TryGetLoadedOrQueuedBank(FmodStudioSystem studio, string absolutePath, bool loadSamples,
@@ -525,7 +525,7 @@ public sealed class FmodBankManager(Func<FmodStudioSystem?> studioProvider)
     {
         if (_unloadQueue.Remove(absolutePath))
         {
-            FmodDiagnostics.Log($"Cancelled pending unload for bank: {Path.GetFileName(absolutePath)}");
+            FmodDiagnostics.LogInfo($"Cancelled pending unload for bank: {Path.GetFileName(absolutePath)}");
             if (_bankRegistry.TryGetValue(absolutePath, out var entry))
             {
                 entry.RefCount = 1;
@@ -598,7 +598,7 @@ public sealed class FmodBankManager(Func<FmodStudioSystem?> studioProvider)
                     FmodDiagnostics.LogError($"Failed to load sample data for bank {absolutePath}: {ex.Message}");
                 }
 
-            FmodDiagnostics.Log($"Loaded dynamic bank: {Path.GetFileName(absolutePath)} (Ref count: 1)");
+            FmodDiagnostics.LogInfo($"Loaded dynamic bank: {Path.GetFileName(absolutePath)} (Ref count: 1)");
             return Fmod.Result.Ok;
         }
         catch (FmodException ex)
@@ -656,7 +656,7 @@ public sealed class FmodBankManager(Func<FmodStudioSystem?> studioProvider)
                 _loadingBanks[absolutePath] = (bank, path, loadSamples);
             }
 
-            FmodDiagnostics.Log($"Loading bank asynchronously: {Path.GetFileName(absolutePath)}...");
+            FmodDiagnostics.LogInfo($"Loading bank asynchronously: {Path.GetFileName(absolutePath)}...");
             return Fmod.Result.Ok;
         }
         catch (FmodException ex)
@@ -695,18 +695,18 @@ public sealed class FmodBankManager(Func<FmodStudioSystem?> studioProvider)
                     _unloadQueue.Remove(absolutePath);
                     entry.Bank.Dispose();
                     _bankRegistry.Remove(absolutePath);
-                    FmodDiagnostics.Log($"Immediately unloaded dynamic bank: {Path.GetFileName(absolutePath)}");
+                    FmodDiagnostics.LogInfo($"Immediately unloaded dynamic bank: {Path.GetFileName(absolutePath)}");
                 }
                 else
                 {
                     _unloadQueue[absolutePath] = 2;
-                    FmodDiagnostics.Log($"Queued dynamic bank for unload: {Path.GetFileName(absolutePath)}");
+                    FmodDiagnostics.LogInfo($"Queued dynamic bank for unload: {Path.GetFileName(absolutePath)}");
                 }
             }
             else
             {
                 _bankRegistry[absolutePath] = entry;
-                FmodDiagnostics.Log(
+                FmodDiagnostics.LogInfo(
                     $"Decremented dynamic bank: {Path.GetFileName(absolutePath)} (Ref count: {entry.RefCount})");
             }
         }
@@ -924,7 +924,7 @@ public sealed class FmodBankManager(Func<FmodStudioSystem?> studioProvider)
                     entry.Bank.Dispose();
                     _bankRegistry.Remove(key);
                     onBankUnloaded?.Invoke();
-                    FmodDiagnostics.Log($"Unloaded dynamic bank after delay: {Path.GetFileName(key)}");
+                    FmodDiagnostics.LogInfo($"Unloaded dynamic bank after delay: {Path.GetFileName(key)}");
                 }
             }
 
@@ -944,7 +944,7 @@ public sealed class FmodBankManager(Func<FmodStudioSystem?> studioProvider)
                             if (kvp.Value.LoadSamples)
                                 TryLoadSampleData(kvp.Value.Bank);
 
-                            FmodDiagnostics.Log($"Async bank loaded successfully: {Path.GetFileName(kvp.Key)}");
+                            FmodDiagnostics.LogInfo($"Async bank loaded successfully: {Path.GetFileName(kvp.Key)}");
                             loadedBanksOut?.Add(kvp.Value.RawPath);
                             break;
                         case Fmod.Studio.LoadingState.Error:

@@ -168,7 +168,7 @@ public abstract partial class FmodEditorPropertyBase : EditorProperty
     {
         if (string.IsNullOrEmpty(text)) return;
         DisplayServer.ClipboardSet(text);
-        FmodDiagnostics.Log($"Copied {description}: {text}");
+        FmodDiagnostics.LogInfo($"Copied {description}: {text}");
     }
 
     public override void _SetReadOnly(bool readOnly)

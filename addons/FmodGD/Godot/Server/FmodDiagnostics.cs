@@ -144,63 +144,39 @@ public sealed class FmodDiagnostics
     }
 
     /// <summary>
-    ///     Thread-safely dispatches an error to Godot's Debugger (Errors tab).
-    ///     If on the main thread, pushes immediately; if on a background worker/VFS thread, buffers for deferred dispatch.
+    ///     Common method to log information in the addon, is thread-safe
     /// </summary>
-    public static void LogError(string message, Node? contextNode = null)
+    public static void LogInfo(string message, Node? contextNode = null)
     {
         var formatted = FormatMessage(message, contextNode);
         if (IsMainThread())
-            try
-            {
-                GD.PushError(formatted);
-            }
-            catch (Exception)
-            {
-                Console.Error.WriteLine(formatted);
-            }
+            GD.Print(formatted);
         else
-            Enqueue(FmodLogLevel.Error, formatted);
+            Enqueue(FmodLogLevel.Log, formatted);
     }
 
     /// <summary>
-    ///     Thread-safely dispatches a warning to Godot's Debugger (Warnings tab).
-    ///     If on the main thread, pushes immediately; if on a background worker/VFS thread, buffers for deferred dispatch.
+    ///     Common method to log warnings in the addon, is thread-safe
     /// </summary>
     public static void LogWarning(string message, Node? contextNode = null)
     {
         var formatted = FormatMessage(message, contextNode);
         if (IsMainThread())
-            try
-            {
-                GD.PushWarning(formatted);
-            }
-            catch (Exception)
-            {
-                Console.WriteLine(formatted);
-            }
+            GD.PushWarning(formatted);
         else
             Enqueue(FmodLogLevel.Warning, formatted);
     }
 
     /// <summary>
-    ///     Thread-safely dispatches an informational log to Godot's Output panel.
-    ///     If on the main thread, prints immediately; if on a background worker/VFS thread, buffers for deferred dispatch.
+    ///     Common method to log errors in the addon, is thread-safe
     /// </summary>
-    public static void Log(string message, Node? contextNode = null)
+    public static void LogError(string message, Node? contextNode = null)
     {
         var formatted = FormatMessage(message, contextNode);
         if (IsMainThread())
-            try
-            {
-                GD.Print(formatted);
-            }
-            catch (Exception)
-            {
-                Console.WriteLine(formatted);
-            }
+            GD.PushError(formatted);
         else
-            Enqueue(FmodLogLevel.Log, formatted);
+            Enqueue(FmodLogLevel.Error, formatted);
     }
 
     /// <summary>
@@ -244,6 +220,7 @@ public sealed class FmodDiagnostics
                 case FmodLogLevel.Rich:
                     GD.PrintRich(entry.Message);
                     break;
+                case FmodLogLevel.Log:
                 default:
                     GD.Print(entry.Message);
                     break;
@@ -292,7 +269,7 @@ public sealed class FmodDiagnostics
             try
             {
                 FmodSystem.MemoryInitialize((IntPtr)_memoryPool, poolSizeBytes);
-                Log($"Initialized FMOD memory pool of {poolSizeMb} MB.");
+                LogInfo($"Initialized FMOD memory pool of {poolSizeMb} MB.");
             }
             catch (Exception ex)
             {
@@ -310,7 +287,7 @@ public sealed class FmodDiagnostics
             if (_memoryPool == null) return;
             NativeMemory.Free(_memoryPool);
             _memoryPool = null;
-            Log("Released memory pool.");
+            LogInfo("Released memory pool.");
         }
     }
 

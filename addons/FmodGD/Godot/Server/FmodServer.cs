@@ -95,7 +95,7 @@ public partial class FmodServer : Node
 
             if (_instance == null)
             {
-                FmodDiagnostics.Log("FmodServer auto-initializing on-demand.");
+                FmodDiagnostics.LogInfo("FmodServer auto-initializing on-demand.");
                 FmodNativeLibraryResolver.EnsureRegistered();
                 _instance = new FmodServer();
                 _instance.Initialize();
@@ -252,7 +252,7 @@ public partial class FmodServer : Node
         {
             CoreSystem.MixerSuspend();
             IsMixerSuspended = true;
-            FmodDiagnostics.Log("FMOD Mixer suspended.");
+            FmodDiagnostics.LogInfo("FMOD Mixer suspended.");
         }
         catch (Exception ex)
         {
@@ -268,7 +268,7 @@ public partial class FmodServer : Node
         {
             CoreSystem.MixerResume();
             IsMixerSuspended = false;
-            FmodDiagnostics.Log("FMOD Mixer resumed.");
+            FmodDiagnostics.LogInfo("FMOD Mixer resumed.");
         }
         catch (Exception ex)
         {
@@ -280,7 +280,7 @@ public partial class FmodServer : Node
     {
         if (_instance == null || !GodotObject.IsInstanceValid(_instance)) return;
         IsLiveUpdateConnected = true;
-        FmodDiagnostics.Log("FMOD Studio Live Update connected.");
+        FmodDiagnostics.LogInfo("FMOD Studio Live Update connected.");
         _cache.Clear();
         _buses.Clear();
         EmitSignal(SignalName.LiveUpdateConnected);
@@ -291,7 +291,7 @@ public partial class FmodServer : Node
     {
         if (_instance == null || !GodotObject.IsInstanceValid(_instance)) return;
         IsLiveUpdateConnected = false;
-        FmodDiagnostics.Log("FMOD Studio Live Update disconnected.");
+        FmodDiagnostics.LogInfo("FMOD Studio Live Update disconnected.");
         EmitSignal(SignalName.LiveUpdateDisconnected);
         OnLiveUpdateDisconnected?.Invoke();
     }
@@ -322,7 +322,7 @@ public partial class FmodServer : Node
                 {
                     var registerFunc = (delegate* unmanaged[Cdecl]<delegate* unmanaged[Cdecl]<bool, void>, void>)funcPtr;
                     registerFunc(&IosInterruptionBridge.OnIosInterruption);
-                    FmodDiagnostics.Log("Registered iOS Audio Session interruption callback.");
+                    FmodDiagnostics.LogInfo("Registered iOS Audio Session interruption callback.");
                 }
             }
         }
@@ -337,7 +337,7 @@ public partial class FmodServer : Node
     {
         if (_initState != InitState.NotInitialized) return;
         _initState = InitState.Initializing;
-        FmodDiagnostics.Log("Initialize() started.");
+        FmodDiagnostics.LogInfo("Initialize() started.");
 
         // 1. Initialize Memory Pool
         Diagnostics.InitializeMemoryPool(FmodServerConfig.MemoryPoolSizeMb);
@@ -360,7 +360,7 @@ public partial class FmodServer : Node
             // Install Godot virtual file system bridge before initializing Studio
             FileSystem = new GodotFileSystem();
             CoreSystem.SetFileSystem(FileSystem);
-            FmodDiagnostics.Log("GodotFileSystem VFS bridge registered.");
+            FmodDiagnostics.LogInfo("GodotFileSystem VFS bridge registered.");
 
             // Register native error and memory callbacks safely
             Diagnostics.InitializeErrorHandling(CoreSystem);
@@ -417,7 +417,7 @@ public partial class FmodServer : Node
             try
             {
                 CoreSystem.LoadPlugin(absolutePath);
-                FmodDiagnostics.Log($"Loaded plugin: {absolutePath}");
+                FmodDiagnostics.LogInfo($"Loaded plugin: {absolutePath}");
             }
             catch (Exception ex)
             {
@@ -443,7 +443,7 @@ public partial class FmodServer : Node
                     var adv = CoreSystem.AdvancedSettings;
                     adv.ProfilePort = (ushort)port;
                     CoreSystem.AdvancedSettings = adv;
-                    FmodDiagnostics.Log($"Configured custom FMOD Live Update port: {port}.");
+                    FmodDiagnostics.LogInfo($"Configured custom FMOD Live Update port: {port}.");
                 }
                 catch (Exception ex)
                 {
@@ -471,7 +471,7 @@ public partial class FmodServer : Node
                 var advSettings = FmodStudioSystem.AdvancedSettings;
                 advSettings.EncryptionKey = encryptionKey;
                 FmodStudioSystem.AdvancedSettings = advSettings;
-                FmodDiagnostics.Log("Bank encryption key configured.");
+                FmodDiagnostics.LogInfo("Bank encryption key configured.");
             }
             catch (Exception ex)
             {
@@ -490,7 +490,7 @@ public partial class FmodServer : Node
                 {
                     IsNoSoundMode = true;
                 }
-                FmodDiagnostics.Log($"Audio output set to {outputType}.");
+                FmodDiagnostics.LogInfo($"Audio output set to {outputType}.");
             }
             catch (Exception ex)
             {
@@ -546,7 +546,7 @@ public partial class FmodServer : Node
                         coreInitFlags,
                         IntPtr.Zero);
                     initialized = true;
-                    FmodDiagnostics.Log("Initialized successfully in NoSound fallback mode.");
+                    FmodDiagnostics.LogInfo("Initialized successfully in NoSound fallback mode.");
                 }
                 catch (Exception finalEx)
                 {
@@ -571,10 +571,10 @@ public partial class FmodServer : Node
         }
 
         _initState = InitState.Success;
-        FmodDiagnostics.Log("Initialized successfully.");
+        FmodDiagnostics.LogInfo("Initialized successfully.");
         if ((studioInitFlags & Fmod.Studio.InitFlags.LiveUpdate) != 0)
         {
-            FmodDiagnostics.Log($"FMOD Live Update listening on port {ActiveLiveUpdatePort}.");
+            FmodDiagnostics.LogInfo($"FMOD Live Update listening on port {ActiveLiveUpdatePort}.");
         }
 
         Diagnostics.RegisterMonitors();
@@ -657,7 +657,7 @@ public partial class FmodServer : Node
 
         Diagnostics.FreeMemoryPool();
 
-        FmodDiagnostics.Log("Cleanup completed.");
+        FmodDiagnostics.LogInfo("Cleanup completed.");
     }
 
     public void RefreshBanks()
@@ -693,7 +693,7 @@ public partial class FmodServer : Node
             GC.SuppressFinalize(inst);
         }
 
-        FmodDiagnostics.Log("FmodServer shut down.");
+        FmodDiagnostics.LogInfo("FmodServer shut down.");
     }
 
     public void Update(double delta = 0.0)

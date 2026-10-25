@@ -97,11 +97,11 @@ public sealed class FmodBankWatcher : IDisposable
         if (AreBankFilesReady(WatchedPath))
         {
             IsReloadPending = false;
-            FmodDiagnostics.Log($"Bank files changed. Reloading banks from '{WatchedPath}'...");
+            FmodDiagnostics.LogInfo($"Bank files changed. Reloading banks from '{WatchedPath}'...");
             try
             {
                 FmodServer.Instance?.RefreshBanks();
-                FmodDiagnostics.Log("Banks auto-reloaded successfully.");
+                FmodDiagnostics.LogInfo("Banks auto-reloaded successfully.");
             }
             catch (Exception ex)
             {
@@ -146,7 +146,7 @@ public sealed class FmodBankWatcher : IDisposable
             _watcher.EnableRaisingEvents = true;
 
             WatchedPath = targetPath;
-            FmodDiagnostics.Log($"FileSystem bank watcher started for: {WatchedPath}");
+            FmodDiagnostics.LogInfo($"FileSystem bank watcher started for: {WatchedPath}");
         }
         catch (Exception ex)
         {

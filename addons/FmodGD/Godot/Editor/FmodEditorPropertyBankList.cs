@@ -596,7 +596,7 @@ public partial class FmodEditorPropertyBankList : EditorProperty
 
             if (duplicateIndex >= 0 && duplicateIndex != targetIndex)
             {
-                FmodDiagnostics.Log($"Bank '{path}' ({guid}) is already on the list at slot {duplicateIndex}.");
+                FmodDiagnostics.LogInfo($"Bank '{path}' ({guid}) is already on the list at slot {duplicateIndex}.");
                 return;
             }
 
@@ -610,7 +610,7 @@ public partial class FmodEditorPropertyBankList : EditorProperty
         if ((!string.IsNullOrEmpty(guid) && _bankGuids.Contains(guid)) ||
             (!string.IsNullOrEmpty(path) && _bankPaths.Contains(path)))
         {
-            FmodDiagnostics.Log($"Bank '{path}' ({guid}) is already on the list.");
+            FmodDiagnostics.LogInfo($"Bank '{path}' ({guid}) is already on the list.");
             return;
         }
 
@@ -855,7 +855,7 @@ public partial class FmodEditorPropertyBankList : EditorProperty
                 if (!string.IsNullOrEmpty(path))
                 {
                     DisplayServer.ClipboardSet(path);
-                    FmodDiagnostics.Log($"Copied Bank Path to clipboard: {path}");
+                    FmodDiagnostics.LogInfo($"Copied Bank Path to clipboard: {path}");
                 }
 
                 break;
@@ -863,7 +863,7 @@ public partial class FmodEditorPropertyBankList : EditorProperty
                 if (!string.IsNullOrEmpty(guid))
                 {
                     DisplayServer.ClipboardSet(guid);
-                    FmodDiagnostics.Log($"Copied Bank GUID to clipboard: {guid}");
+                    FmodDiagnostics.LogInfo($"Copied Bank GUID to clipboard: {guid}");
                 }
 
                 break;

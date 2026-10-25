@@ -14,6 +14,10 @@ namespace Addons.FmodGD;
 /// <summary>
 ///     Resolves FMOD native library imports ("fmod", "fmodstudio") to the correct platform binaries.
 /// </summary>
+/// <remarks>
+///     This class allows the addon to be able to load the native libraries without requiring manual setup for the game
+///     developer while also not interfering with any other possible addons that work similarly. (It was pain to get this working)
+/// </remarks>
 public static class FmodNativeLibraryResolver
 {
     private static bool _registered;
@@ -21,8 +25,7 @@ public static class FmodNativeLibraryResolver
     private static readonly ConcurrentDictionary<string, IntPtr> _cache = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
-    ///     Registers FmodNativeLibraryResolver to the active AssemblyLoadContext.
-    ///     Safe to call multiple times; will only register once.
+    ///     Registers methods to the AssemblyLoadContext.
     /// </summary>
     public static void EnsureRegistered()
     {
@@ -38,8 +41,7 @@ public static class FmodNativeLibraryResolver
                 if (alc.IsCollectible) alc.Unloading += OnAlcUnloading;
             }
             _registered = true;
-            FmodDiagnostics.Log(
-                $"[{nameof(FmodNativeLibraryResolver)}] Subscribed to AssemblyLoadContext.ResolvingUnmanagedDll.");
+            FmodDiagnostics.LogInfo($"{nameof(FmodNativeLibraryResolver)}: Subscribed to AssemblyLoadContext.ResolvingUnmanagedDll.");
 
             Resolve("fmod", assembly, null);
             Resolve("fmodstudio", assembly, null);
@@ -76,7 +78,7 @@ public static class FmodNativeLibraryResolver
         {
             if (_cache.TryGetValue(module, out handle)) return handle;
 
-            // Studio depends on Core, so ensure Core is loaded into process memory first
+            // Ensure Core is loaded before Studio
             if (module == "studio") Resolve("fmod", assembly, searchPath);
 
             handle = DoLoad(module, assembly, searchPath);
@@ -115,6 +117,7 @@ public static class FmodNativeLibraryResolver
     {
         if (ProjectSettings.HasSetting("fmod/debug/use_logging_library"))
         {
+            // 0 is auto 1 is logging 2 is non-logging
             var mode = ProjectSettings.GetSetting("fmod/debug/use_logging_library").AsInt32();
             switch (mode)
             {
@@ -139,14 +142,14 @@ public static class FmodNativeLibraryResolver
         var useL = ShouldUseLoggingVariant();
         string[] namesToTry = useL ? [baseName + "L", baseName] : [baseName, baseName + "L"];
 
-        // iOS / tvOS (Static linking or embedded frameworks)
+        // iOS / tvOS (where the library is statically linked)
         if (OperatingSystem.IsIOS() || OperatingSystem.IsTvOS())
         {
             if (NativeLibrary.TryLoad("__Internal", assembly, searchPath, out var iosHandle) ||
                 NativeLibrary.TryLoad(namesToTry[0], assembly, searchPath, out iosHandle) ||
                 NativeLibrary.TryLoad(namesToTry[1], assembly, searchPath, out iosHandle))
             {
-                FmodDiagnostics.Log(
+                FmodDiagnostics.LogInfo(
                     $"[{nameof(FmodNativeLibraryResolver)}] Loaded iOS native library handle via static process binding.");
                 return iosHandle;
             }
@@ -167,20 +170,20 @@ public static class FmodNativeLibraryResolver
         {
             var fileName = prefix + name + ext;
 
-            // 1. Try disk candidates (Bin and exported paths)
+            // Try the paths we know
             foreach (var candidate in GetCandidatePaths(fileName, module, osDir, archDir))
                 if (File.Exists(candidate) && NativeLibrary.TryLoad(candidate, out var handle))
                 {
-                    FmodDiagnostics.Log(
+                    FmodDiagnostics.LogInfo(
                         $"[{nameof(FmodNativeLibraryResolver)}] Loaded native library from: {candidate}");
                     return handle;
                 }
 
-            // 2. Try system dynamic loader fallback
+            // Hope the OS figures it out if we can't
             if (NativeLibrary.TryLoad(fileName, assembly, searchPath, out var sysHandle) ||
                 NativeLibrary.TryLoad(name, assembly, searchPath, out sysHandle))
             {
-                FmodDiagnostics.Log(
+                FmodDiagnostics.LogInfo(
                     $"[{nameof(FmodNativeLibraryResolver)}] Loaded '{fileName}' via system dynamic loader.");
                 return sysHandle;
             }

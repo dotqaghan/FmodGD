@@ -315,7 +315,7 @@ public class FmodEventPlayback
     {
         if (_playbackQueued)
         {
-            FmodDiagnostics.Log($"Retrying setup for queued event '{EventPath}' after bank load.", _ownerNode);
+            FmodDiagnostics.LogInfo($"Retrying setup for queued event '{EventPath}' after bank load.", _ownerNode);
             SetupInstance();
             if (FmodEventInstance == null) return;
 
@@ -463,7 +463,7 @@ public class FmodEventPlayback
             if (result == Fmod.Result.ErrEventNotFound &&
                 (!string.IsNullOrWhiteSpace(EventPath) || !string.IsNullOrWhiteSpace(EventGuid)))
             {
-                FmodDiagnostics.Log($"Event '{EventPath}' not found, possibly bank is still loading. Deferring setup.",
+                FmodDiagnostics.LogInfo($"Event '{EventPath}' not found, possibly bank is still loading. Deferring setup.",
                     _ownerNode);
                 _playbackQueued = true;
                 FmodServer.Instance.BankLoaded -= OnBankLoaded;
@@ -1010,7 +1010,7 @@ public class FmodEventPlayback
         {
             var guid = FmodServer.Instance.FmodStudioSystem.LookupId(EventPath);
             var guidStr = guid.ToFormattedString();
-            FmodDiagnostics.Log($"ResolveGuidFromPath: Resolved '{EventPath}' to '{guidStr}'", _ownerNode);
+            FmodDiagnostics.LogInfo($"ResolveGuidFromPath: Resolved '{EventPath}' to '{guidStr}'", _ownerNode);
             if (EventGuid == guidStr) return;
             EventGuid = guidStr;
             notifyChanged?.Invoke();
@@ -1047,7 +1047,7 @@ public class FmodEventPlayback
 
         if (!string.IsNullOrEmpty(path))
         {
-            FmodDiagnostics.Log($"ResolvePathFromGuid: Resolved '{EventGuid}' to '{path}'", _ownerNode);
+            FmodDiagnostics.LogInfo($"ResolvePathFromGuid: Resolved '{EventGuid}' to '{path}'", _ownerNode);
             if (_eventPath == path) return;
             _eventPath = path;
             if (_event != null) _event.Path = path;

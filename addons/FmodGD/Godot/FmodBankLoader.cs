@@ -171,7 +171,7 @@ public partial class FmodBankLoader : Node
             if (FmodServer.Instance.IsInitialized)
                 foreach (var path in _loadedBankPaths)
                 {
-                    FmodDiagnostics.Log($"[{Name}] Unloading bank from '{path}'...", this);
+                    FmodDiagnostics.LogInfo($"[{Name}] Unloading bank from '{path}'...", this);
                     FmodServer.Banks.Unload(path);
                 }
         }
@@ -232,7 +232,7 @@ public partial class FmodBankLoader : Node
     {
         if (string.IsNullOrWhiteSpace(bankPath)) return;
         var list = new List<string>(_bankPaths) { bankPath };
-        BankPaths = list.ToArray();
+        BankPaths = [.. list];
     }
 
     public void RemoveBank(string bankPath)
@@ -240,7 +240,7 @@ public partial class FmodBankLoader : Node
         if (string.IsNullOrWhiteSpace(bankPath)) return;
         var list = new List<string>(_bankPaths);
         list.Remove(bankPath);
-        BankPaths = list.ToArray();
+        BankPaths = [.. list];
     }
 
     public void ClearBanks()
@@ -408,8 +408,7 @@ public partial class FmodBankLoader : Node
     public override string[] _GetConfigurationWarnings()
     {
         var count = Math.Max(_bankPaths.Length, _bankGuids.Length);
-        if (count == 0)
-            return ["No banks have been assigned to this loader. Add at least one bank to load."];
+        if (count == 0) return ["No banks assigned to loader. Is this intended?"];
 
         var warnings = new List<string>();
         var hasAny = false;
@@ -426,11 +425,11 @@ public partial class FmodBankLoader : Node
             if (resolved != null) continue;
             var displayName = !string.IsNullOrWhiteSpace(p) ? p : g;
             warnings.Add(
-                $"Bank '{displayName}' could not be resolved to a physical file on disk. Verify that banks have been built in FMOD Studio.");
+                $"Bank '{displayName}' could not be resolved. Verify that banks have been built in FMOD Studio.");
         }
 
         return !hasAny
-            ? ["No banks have been assigned to this loader. Add at least one bank to load."]
+            ? ["No banks assigned to loader. Is this intended?"]
             : [.. warnings];
     }
 }
