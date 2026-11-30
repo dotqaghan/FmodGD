@@ -1,8 +1,10 @@
-![FMOD logo](https://www.fmod.com/assets/fmod-logo.svg)
+<img src="https://www.fmod.com/assets/fmod-logo.svg" alt="FMOD logo" width="150">
 
 # FmodGD
 
-This addon aims to provide a feature-rich integration for FMOD in Godot 4
+This addon aims to provide a feature-rich integration for FMOD in Godot 4 purely as a C# addon for both the ability to use it from other C# code and for ease of modifiability by the game dev.
+
+Initially seperated from a game project I had, the scope of this project have gotten quite big for me to maintain and I've gotten really bored of developing it so I chose to release it as a somewhat half-baked addon. However I believe it is structurally clean enough that anyone could pick it up and continue from it, so it could work as a reference. Contributions are nevertheless welcome
 
 > [!WARNING]
 >
@@ -34,7 +36,7 @@ Refer to the [wiki][Wiki] for instructions.
 | Windows                     | ❓      | Not tested                            |
 | Android                     | ✅      |                                       |
 | iOS                         | ❓      | Not tested                            |
-| HTML5                       | ❌️     |                                       |
+| HTML5                       | ❌️      |                                       |
 
 Tested with FMOD 2.03.14 and 2.04.00 and Godot 4.7.2
 
