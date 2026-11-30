@@ -95,10 +95,20 @@ public partial class FmodServer : Node
 
             if (_instance == null)
             {
-                FmodDiagnostics.LogInfo("FmodServer auto-initializing on-demand.");
-                FmodNativeLibraryResolver.EnsureRegistered();
-                _instance = new FmodServer();
-                _instance.Initialize();
+                if (Engine.GetMainLoop() is SceneTree tree && tree.Root != null)
+                    _instance = tree.Root.GetNodeOrNull<FmodServer>("FmodGD");
+
+                if (_instance == null)
+                {
+                    FmodDiagnostics.LogInfo("FmodServer auto-initializing on-demand.");
+                    FmodNativeLibraryResolver.EnsureRegistered();
+                    _instance = new FmodServer();
+                    _instance.Initialize();
+                }
+                else if (_instance._initState == InitState.NotInitialized)
+                {
+                    _instance.Initialize();
+                }
             }
             else if (_instance._initState == InitState.NotInitialized)
             {
@@ -110,7 +120,17 @@ public partial class FmodServer : Node
         private set => _instance = value;
     }
 
-    public static bool HasInstance => _instance != null && !_isShuttingDown;
+    public static bool HasInstance
+    {
+        get
+        {
+            if (_isShuttingDown) return false;
+            if (_instance != null) return true;
+            if (Engine.GetMainLoop() is SceneTree tree && tree.Root != null)
+                _instance = tree.Root.GetNodeOrNull<FmodServer>("FmodGD");
+            return _instance != null;
+        }
+    }
 
     // Static Subsystem Domains
     public static FmodBankManager Banks => Instance!._banks;
@@ -180,6 +200,7 @@ public partial class FmodServer : Node
         }
 
         _instance = this;
+        _isShuttingDown = false;
         FmodNativeLibraryResolver.EnsureRegistered();
 
         if (!Engine.IsEditorHint())
@@ -685,10 +706,8 @@ public partial class FmodServer : Node
 
         inst.Cleanup();
 
-        if (GodotObject.IsInstanceValid(inst))
+        if (GodotObject.IsInstanceValid(inst) && inst.GetParent() == null)
         {
-            if (inst.GetParent() != null)
-                inst.GetParent().RemoveChild(inst);
             inst.QueueFree();
             GC.SuppressFinalize(inst);
         }

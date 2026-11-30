@@ -4,24 +4,22 @@ using System.IO;
 using System.Threading;
 using Addons.FmodGD.Core;
 using Godot;
-using Addons.FmodGD.Studio;
 using Addons.FmodGD.Interop;
 using FileAccess = Godot.FileAccess;
 
+// ReSharper disable once CheckNamespace
 namespace Addons.FmodGD;
 
 /// <summary>
-/// Production-grade virtual file system bridge for FMOD Core &amp; Studio that routes all
-/// soundbank and streaming audio file I/O through Godot's <see cref="FileAccess"/>.
-/// Enables reading soundbanks directly from Godot .pck archives, embedded PCKs, and loose files
-/// across all platforms (Windows, Linux, macOS, Android APK, iOS, Web WASM).
+///     VFS bridge for FMOD that routes I/O through Godot's <see cref="FileAccess"/>.  This is what allows FMOD reading
+///     from exported projects.
 /// </summary>
 internal sealed class GodotFileSystem : IFmodFileSystem, IDisposable
 {
     private sealed class GodotFileStreamEntry(FileAccess file, uint length, string resolvedPath) : IDisposable
     {
         public readonly FileAccess File = file;
-        public readonly object Lock = new();
+        public readonly Lock Lock = new();
         public readonly uint Length = length;
         public readonly string ResolvedPath = resolvedPath;
         private bool _disposed;
@@ -40,9 +38,7 @@ internal sealed class GodotFileSystem : IFmodFileSystem, IDisposable
                 catch (Exception ex)
                 {
                     if (FmodServerConfig.EnableVfsErrorLogging)
-                    {
                         FmodDiagnostics.LogError($"Error disposing FileAccess for '{ResolvedPath}': {ex.Message}");
-                    }
                 }
             }
         }
@@ -56,7 +52,7 @@ internal sealed class GodotFileSystem : IFmodFileSystem, IDisposable
     internal long TotalBytesRead => Interlocked.Read(ref _totalBytesRead);
 
     /// <summary>
-    /// Resolves a requested file path into a valid Godot virtual file path (res://, user://, or OS path).
+    ///     Resolves a requested file path into a valid Godot virtual file path (res://, user://, or OS path).
     /// </summary>
     public static string? ResolveFilePath(string name)
     {
@@ -68,39 +64,25 @@ internal sealed class GodotFileSystem : IFmodFileSystem, IDisposable
         if (normalized.StartsWith("res://", StringComparison.OrdinalIgnoreCase) ||
             normalized.StartsWith("user://", StringComparison.OrdinalIgnoreCase))
         {
-            if (FileAccess.FileExists(normalized))
-            {
-                return normalized;
-            }
+            if (FileAccess.FileExists(normalized)) return normalized;
         }
 
         // 2. Resolve relative to configured BanksPath (e.g. companion banks like Master.assets.bank)
         var banksBase = FmodServerConfig.BanksPath.TrimEnd('/');
         var candidateInBanks = $"{banksBase}/{normalized}";
-        if (FileAccess.FileExists(candidateInBanks))
-        {
-            return candidateInBanks;
-        }
+        if (FileAccess.FileExists(candidateInBanks)) return candidateInBanks;
 
         // 3. Resolve if normalized path itself exists under res://
         var candidateInRes = normalized.StartsWith('/') ? $"res:/{normalized}" : $"res://{normalized}";
-        if (FileAccess.FileExists(candidateInRes))
-        {
-            return candidateInRes;
-        }
+        if (FileAccess.FileExists(candidateInRes)) return candidateInRes;
 
         // 4. Check if directly accessible as loose OS path
-        if (FileAccess.FileExists(normalized))
-        {
-            return normalized;
-        }
+        if (FileAccess.FileExists(normalized)) return normalized;
 
         // 5. Check desktop fallback (e.g. AppContext.BaseDirectory/audio)
-        var desktopFallback = Path.Combine(AppContext.BaseDirectory, "audio", Path.GetFileName(normalized)).Replace('\\', '/');
-        if (FileAccess.FileExists(desktopFallback))
-        {
-            return desktopFallback;
-        }
+        var desktopFallback = Path.Combine(AppContext.BaseDirectory, "audio", Path.GetFileName(normalized))
+            .Replace('\\', '/');
+        if (FileAccess.FileExists(desktopFallback)) return desktopFallback;
 
         return null;
     }
@@ -144,6 +126,7 @@ internal sealed class GodotFileSystem : IFmodFileSystem, IDisposable
             {
                 FmodDiagnostics.LogError($"Exception in GodotFileSystem.Open('{name}'): {ex.Message}");
             }
+
             return Fmod.Result.ErrFileBad;
         }
     }
@@ -175,6 +158,7 @@ internal sealed class GodotFileSystem : IFmodFileSystem, IDisposable
             {
                 FmodDiagnostics.LogError($"Exception in GodotFileSystem.Close: {ex.Message}");
             }
+
             return Fmod.Result.ErrFileBad;
         }
     }
@@ -224,6 +208,7 @@ internal sealed class GodotFileSystem : IFmodFileSystem, IDisposable
             {
                 FmodDiagnostics.LogError($"Exception in GodotFileSystem.Read('{entry.ResolvedPath}'): {ex.Message}");
             }
+
             return Fmod.Result.ErrFileBad;
         }
     }
@@ -242,6 +227,12 @@ internal sealed class GodotFileSystem : IFmodFileSystem, IDisposable
         {
             lock (entry.Lock)
             {
+                // Guard against seeking past EOF; FMOD expects ErrFileEof in that case.
+                if (position > entry.Length)
+                {
+                    return Fmod.Result.ErrFileEof;
+                }
+
                 entry.File.Seek(position);
                 return Fmod.Result.Ok;
             }
@@ -252,6 +243,7 @@ internal sealed class GodotFileSystem : IFmodFileSystem, IDisposable
             {
                 FmodDiagnostics.LogError($"Exception in GodotFileSystem.Seek('{entry.ResolvedPath}'): {ex.Message}");
             }
+
             return Fmod.Result.ErrFileBad;
         }
     }
@@ -262,6 +254,7 @@ internal sealed class GodotFileSystem : IFmodFileSystem, IDisposable
         {
             kvp.Value.Dispose();
         }
+
         _activeHandles.Clear();
     }
 

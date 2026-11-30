@@ -13,7 +13,7 @@ public partial class FmodInspectorPlugin : EditorInspectorPlugin
 {
     public override bool _CanHandle(GodotObject @object)
     {
-        return true;
+        return @object is Node or Resource;
     }
 
     public override void _ParseBegin(GodotObject @object)

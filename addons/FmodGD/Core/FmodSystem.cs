@@ -7,12 +7,7 @@ using Addons.FmodGD.Interop;
 // ReSharper disable once CheckNamespace
 namespace Addons.FmodGD.Core;
 
-/// <summary>
-///     Management object from which all resources are created and played.
-/// </summary>
-/// <remarks>
-///     Wrapper around <see cref="Fmod.System" />.
-/// </remarks>
+
 /// <summary>
 ///     Managed callback signature for 3D roll-off distance attenuation calculation.
 /// </summary>
@@ -55,11 +50,17 @@ public readonly record struct FmodErrorCallbackInfo(
     string FunctionParams
 );
 
+/// <summary>
+///     Management object from which all resources are created and played.
+/// </summary>
+/// <remarks>
+///     Wrapper around <see cref="Fmod.System" />.
+/// </remarks>
 public class FmodSystem : FmodResource
 {
     private Fmod.System _handle;
 
-    private static RolloffCallback? _activeRolloffCallback;
+    private RolloffCallback? _activeRolloffCallback;
     private static DebugLogCallback? _activeDebugCallback;
 
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<IntPtr, FmodSystem> _systemRegistry =
@@ -69,6 +70,7 @@ public class FmodSystem : FmodResource
     private static long _nextFileHandleId = 1;
 
     private SystemCallback? _managedSystemCallback;
+    private Fmod.SystemCallbackType _managedSystemCallbackMask = Fmod.SystemCallbackType.All;
     private IFmodFileSystem? _managedFileSystem;
     private static IFmodFileSystem? _defaultFileSystem;
 
@@ -479,7 +481,6 @@ public class FmodSystem : FmodResource
     ///         will not behave correctly unless the Studio API was initialized with <see cref="Fmod.Studio.InitFlags.SynchronousUpdate"/>.
     ///     </para>
     /// </remarks>
-    /// <seealso cref="Output" />
     public Fmod.OutputType Output
     {
         get => GetOutput();
@@ -515,7 +516,6 @@ public class FmodSystem : FmodResource
     ///         selected driver will be initialized / started.
     ///     </para>
     /// </remarks>
-    /// <seealso cref="Driver" />
     /// <seealso cref="GetDriverInfo" />
     /// <seealso cref="Output" />
     public int Driver
@@ -604,15 +604,8 @@ public class FmodSystem : FmodResource
                 {
                     result = _handle.GetDriverInfo(id, pName, buffer.Length, &guid, &systemRate, &speakerMode,
                         &speakerModeChannels);
-                }
-
-                FmodException.ThrowIfFailed(result);
-
-                fixed (sbyte* pName = buffer)
-                {
-                    var len = 0;
-                    while (len < buffer.Length && pName[len] != 0) len++;
-                    var name = new string(pName, 0, len, Encoding.UTF8);
+                    FmodException.ThrowIfFailed(result);
+                    var name = Marshal.PtrToStringUTF8((IntPtr)pName) ?? string.Empty;
                     return (name, guid, systemRate, speakerMode, speakerModeChannels);
                 }
             }
@@ -642,7 +635,6 @@ public class FmodSystem : FmodResource
     ///         section of the Managing Resources in the Core API chapter.
     ///     </para>
     /// </remarks>
-    /// <seealso cref="SoftwareChannels" />
     /// <seealso cref="Init" />
     /// <seealso cref="Close" />
     public int SoftwareChannels
@@ -675,7 +667,6 @@ public class FmodSystem : FmodResource
     ///         This property must be modified before <see cref="Init" />, or after <see cref="Close" />.
     ///     </para>
     /// </remarks>
-    /// <seealso cref="SoftwareFormat" />
     public (int SampleRate, Fmod.SpeakerMode SpeakerMode, int NumRawSpeakers) SoftwareFormat
     {
         get => GetSoftwareFormat();
@@ -738,7 +729,6 @@ public class FmodSystem : FmodResource
     ///         'decode' buffer. The decode buffer size is changeable via <see cref="Fmod.CreateSoundExInfo" />.
     ///     </para>
     /// </remarks>
-    /// <seealso cref="StreamBufferSize" />
     public (uint BufferSize, Fmod.TimeUnit BufferSizeType) StreamBufferSize
     {
         get => GetStreamBufferSize();
@@ -756,7 +746,6 @@ public class FmodSystem : FmodResource
     ///         time, as all defaults are null or 0 for all members.
     ///     </para>
     /// </remarks>
-    /// <seealso cref="AdvancedSettings" />
     public Fmod.AdvancedSettings AdvancedSettings
     {
         get => GetAdvancedSettings();
@@ -791,7 +780,6 @@ public class FmodSystem : FmodResource
     ///         attenuation is calculated according to the formula <c>distance = (distance - minDistance) * rolloffscale + minDistance</c>.
     ///     </para>
     /// </remarks>
-    /// <seealso cref="Settings3D" />
     public (float DopplerScale, float DistanceFactor, float RolloffScale) Settings3D
     {
         get => Get3DSettings();
@@ -814,7 +802,6 @@ public class FmodSystem : FmodResource
     ///         Users of the Studio API should use <see cref="Studio.FmodStudioSystem.NumListeners"/> instead of this function.
     ///     </para>
     /// </remarks>
-    /// <seealso cref="NumListeners3D" />
     /// <seealso cref="Set3DListenerAttributes" />
     public int NumListeners3D
     {
@@ -968,15 +955,23 @@ public class FmodSystem : FmodResource
         return numListeners;
     }
 
+    [ThreadStatic]
+    private static GenericChannelControl? t_reusableRolloffControl;
+
     [UnmanagedCallersOnly(CallConvs = new[] { typeof(System.Runtime.CompilerServices.CallConvCdecl) })]
     private static float NativeRolloffCallback(Fmod.ChannelControl controlHandle, float distance)
     {
         try
         {
-            if (_activeRolloffCallback != null)
+            // Find the registered system that has an active rolloff callback.
+            foreach (var sys in _systemRegistry.Values)
             {
-                var control = new GenericChannelControl(controlHandle);
-                return _activeRolloffCallback(control, distance);
+                if (sys._activeRolloffCallback != null)
+                {
+                    var control = t_reusableRolloffControl ??= new GenericChannelControl(default);
+                    control.SetHandle(controlHandle);
+                    return sys._activeRolloffCallback(control, distance);
+                }
             }
 
             return 1.0f;
@@ -1021,10 +1016,8 @@ public class FmodSystem : FmodResource
     ///         lost.
     ///     </para>
     ///     <para>
-    ///         Stereo setup would look like this:
-    ///     </para>
-    ///     <para>
-    ///         7.1 setup would look like this:
+    ///         Example speaker positions for stereo (L/R at ±1,0) and 7.1 setups follow the standard
+    ///         left-to-right, front-to-back coordinate convention described in <see cref="Fmod.Speaker" />.
     ///     </para>
     ///     <para>
     ///         Calling <see cref="SoftwareFormat" /> will override any customization made with this function.
@@ -1189,7 +1182,9 @@ public class FmodSystem : FmodResource
                 var destination = new Span<byte>(buffer, (int)sizebytes);
                 var result = fs.Read(fileObj, destination, out var read);
                 if (bytesread != null) *bytesread = read;
-                if (result == Fmod.Result.Ok && read < sizebytes) return Fmod.Result.ErrFileEof;
+                // Always enforce the FMOD contract: ErrFileEof when fewer bytes were read than requested,
+                // regardless of what the IFmodFileSystem implementation returns.
+                if (read < sizebytes) return Fmod.Result.ErrFileEof;
                 return result;
             }
 
@@ -1232,18 +1227,7 @@ public class FmodSystem : FmodResource
         {
             if (info == null) return Fmod.Result.ErrInvalidParam;
 
-            FmodSystem? sys = null;
-            if (userData != null) _systemRegistry.TryGetValue((IntPtr)userData, out sys);
-
-            var fs = sys?._managedFileSystem;
-            if (fs == null)
-                foreach (var s in _systemRegistry.Values)
-                    if (s._managedFileSystem != null)
-                    {
-                        fs = s._managedFileSystem;
-                        break;
-                    }
-
+            var fs = GetActiveFileSystem(userData);
             if (fs is IFmodAsyncFileSystem asyncFs) return asyncFs.AsyncRead((IntPtr)info);
 
             return Fmod.Result.ErrUnsupported;
@@ -1261,18 +1245,7 @@ public class FmodSystem : FmodResource
         {
             if (info == null) return Fmod.Result.ErrInvalidParam;
 
-            FmodSystem? sys = null;
-            if (userData != null) _systemRegistry.TryGetValue((IntPtr)userData, out sys);
-
-            var fs = sys?._managedFileSystem;
-            if (fs == null)
-                foreach (var s in _systemRegistry.Values)
-                    if (s._managedFileSystem != null)
-                    {
-                        fs = s._managedFileSystem;
-                        break;
-                    }
-
+            var fs = GetActiveFileSystem(userData);
             if (fs is IFmodAsyncFileSystem asyncFs) return asyncFs.AsyncCancel((IntPtr)info);
 
             return Fmod.Result.ErrUnsupported;
@@ -1409,11 +1382,13 @@ public class FmodSystem : FmodResource
             if (_handle.Handle != null) _systemRegistry[(IntPtr)_handle.Handle] = this;
 
             var asyncFs = fileSystem as IFmodAsyncFileSystem;
+            // FMOD requires either (open+close+read+seek) OR (open+close+asyncread+asynccancel).
+            // Passing both sync and async pointers simultaneously is invalid when async FS is used.
             SetFileSystem(
                 &NativeUserOpen,
                 &NativeUserClose,
-                &NativeUserRead,
-                &NativeUserSeek,
+                asyncFs != null ? null : &NativeUserRead,
+                asyncFs != null ? null : &NativeUserSeek,
                 asyncFs != null ? &NativeUserAsyncRead : null,
                 asyncFs != null ? &NativeUserAsyncCancel : null,
                 blockAlign);
@@ -1425,7 +1400,7 @@ public class FmodSystem : FmodResource
     ///     reads it, which may be useful for extracting the raw data that FMOD reads for hard to support sources (for example
     ///     internet streams).
     /// </summary>
-    /// <param name="fileSystem">Managed file system implementation.</param>
+    /// <param name="fileSystem">Managed file system implementation. Pass <see langword="null" /> to detach.</param>
     /// <remarks>
     ///     <para>
     ///         To detach, pass null or equivalent as the callback parameters.
@@ -1435,17 +1410,26 @@ public class FmodSystem : FmodResource
     ///         <see cref="SetFileSystem" />.
     ///     </para>
     /// </remarks>
-    public void AttachFileSystem(IFmodFileSystem fileSystem)
+    public void AttachFileSystem(IFmodFileSystem? fileSystem)
     {
         ThrowIfDisposed();
         _managedFileSystem = fileSystem;
         unsafe
         {
-            AttachFileSystem(
-                &NativeUserOpen,
-                &NativeUserClose,
-                &NativeUserRead,
-                &NativeUserSeek);
+            if (fileSystem != null)
+            {
+                if (_handle.Handle != null) _systemRegistry[(IntPtr)_handle.Handle] = this;
+                AttachFileSystem(
+                    &NativeUserOpen,
+                    &NativeUserClose,
+                    &NativeUserRead,
+                    &NativeUserSeek);
+            }
+            else
+            {
+                // Detach: pass all nulls
+                AttachFileSystem(null, null, null, null);
+            }
         }
     }
 
@@ -1677,15 +1661,8 @@ public class FmodSystem : FmodResource
             fixed (sbyte* pName = buffer)
             {
                 result = _handle.GetPluginInfo(handle, &type, pName, buffer.Length, &version);
-            }
-
-            FmodException.ThrowIfFailed(result);
-
-            fixed (sbyte* pName = buffer)
-            {
-                var len = 0;
-                while (len < buffer.Length && pName[len] != 0) len++;
-                var name = new string(pName, 0, len, Encoding.UTF8);
+                FmodException.ThrowIfFailed(result);
+                var name = Marshal.PtrToStringUTF8((IntPtr)pName) ?? string.Empty;
                 return (type, name, version);
             }
         }
@@ -1808,8 +1785,8 @@ public class FmodSystem : FmodResource
     ///         <see cref="CreateStream(string, Fmod.Mode)" />.
     ///     </para>
     ///     <para>
-    ///         When opening a file each Codec tests whether it can support the file format in <c>priority</c> order. The
-    ///         priority for each <see cref="Fmod.SoundType" /> are as follows:
+    ///         When opening a file each Codec tests whether it can support the file format in <c>priority</c> order,
+    ///         with 0 being highest priority.
     ///     </para>
     ///     <para>
     ///         XMA, AT9, Vorbis, Opus and FADPCM are supported through the FSB format, and therefore have the same priority as
@@ -1885,19 +1862,12 @@ public class FmodSystem : FmodResource
     /// <summary>
     ///     Set the timeout for network streams.
     /// </summary>
-    /// <seealso cref="NetworkTimeout" />
     public int NetworkTimeout
     {
         get => GetNetworkTimeout();
         set => SetNetworkTimeout(value);
     }
 
-    /// <inheritdoc cref="NetworkTimeout" />
-    public int NetworkTimeOut
-    {
-        get => NetworkTimeout;
-        set => NetworkTimeout = value;
-    }
 
     private void SetNetworkTimeout(int timeout)
     {
@@ -1961,14 +1931,8 @@ public class FmodSystem : FmodResource
             fixed (sbyte* pProxy = buffer)
             {
                 result = _handle.GetNetworkProxy(pProxy, buffer.Length);
-            }
-
-            FmodException.ThrowIfFailed(result);
-            fixed (sbyte* pProxy = buffer)
-            {
-                var len = 0;
-                while (len < buffer.Length && pProxy[len] != 0) len++;
-                return new string(pProxy, 0, len, Encoding.UTF8);
+                FmodException.ThrowIfFailed(result);
+                return Marshal.PtrToStringUTF8((IntPtr)pProxy) ?? string.Empty;
             }
         }
         finally
@@ -2274,7 +2238,7 @@ public class FmodSystem : FmodResource
     ///     <para>
     ///         Specifying <see cref="Fmod.Mode.OpenMemoryPoint" /> will POINT to your memory rather allocating its own sound buffers and
     ///         duplicating it internally, this means you cannot free the memory while FMOD is using it, until after
-    ///         <see cref="FmodSound.Release" /> is called.
+    ///         <see cref="FmodResource.Release" /> is called.
     ///     </para>
     ///     <para>
     ///         With <see cref="Fmod.Mode.OpenMemoryPoint" />, only PCM formats and compressed formats using <see cref="Fmod.Mode.CreateCompressedSample" /> are
@@ -2367,7 +2331,7 @@ public class FmodSystem : FmodResource
     ///     <para>
     ///         Specifying <see cref="Fmod.Mode.OpenMemoryPoint" /> will POINT to your memory rather allocating its own sound buffers and
     ///         duplicating it internally, this means you cannot free the memory while FMOD is using it, until after
-    ///         <see cref="FmodSound.Release" /> is called.
+    ///         <see cref="FmodResource.Release" /> is called.
     ///     </para>
     ///     <para>
     ///         With <see cref="Fmod.Mode.OpenMemoryPoint" />, only PCM formats and compressed formats using <see cref="Fmod.Mode.CreateCompressedSample" /> are
@@ -2393,7 +2357,7 @@ public class FmodSystem : FmodResource
     /// <summary>
     ///     Creates a sound directly from an FMOD Studio <see cref="Fmod.Studio.SoundInfo" /> structure (e.g. from an Audio Table).
     /// </summary>
-    /// <param name="soundInfo">Sound info retrieved via <see cref="FmodStudioSystem.GetSoundInfo" />.</param>
+    /// <param name="soundInfo">Sound info retrieved via <see cref="Studio.FmodStudioSystem.GetSoundInfo" />.</param>
     /// <param name="extraMode">Extra mode flags to combine with the sound info's mode. Default: <see cref="Fmod.Mode.LoopNormal" /> | <see cref="Fmod.Mode.CreateCompressedSample" /> | <see cref="Fmod.Mode.NonBlocking" />.</param>
     /// <returns>Newly created <see cref="FmodSound" /> object.</returns>
     public unsafe FmodSound CreateSound(
@@ -2518,7 +2482,7 @@ public class FmodSystem : FmodResource
     ///     <para>
     ///         Specifying <see cref="Fmod.Mode.OpenMemoryPoint" /> will POINT to your memory rather allocating its own sound buffers and
     ///         duplicating it internally, this means you cannot free the memory while FMOD is using it, until after
-    ///         <see cref="FmodSound.Release" /> is called.
+    ///         <see cref="FmodResource.Release" /> is called.
     ///     </para>
     ///     <para>
     ///         With <see cref="Fmod.Mode.OpenMemoryPoint" />, only PCM formats and compressed formats using <see cref="Fmod.Mode.CreateCompressedSample" /> are
@@ -2747,7 +2711,7 @@ public class FmodSystem : FmodResource
     ///     </para>
     ///     <para>
     ///         The 3D reverb system does not affect Studio events unless it is explicitly enabled by calling
-    ///         <see cref="FmodEventInstance.SetReverbLevel" /> on each event instance.
+    ///         <see cref="Studio.FmodEventInstance.SetReverbLevel" /> on each event instance.
     ///     </para>
     /// </remarks>
     public unsafe FmodReverb3D CreateReverb3D()
@@ -2918,7 +2882,7 @@ public class FmodSystem : FmodResource
     ///     Retrieves the default SoundGroup, where all sounds are placed when they are created.
     /// </summary>
     /// <returns>
-    ///     The master <see cref="Fmod.SoundGroup" /> object.
+    ///     The master <see cref="FmodSoundGroup" /> object.
     /// </returns>
     /// <remarks>
     ///     <para>
@@ -2926,13 +2890,13 @@ public class FmodSystem : FmodResource
     ///         <see cref="Fmod.SoundGroup" />.
     ///     </para>
     /// </remarks>
-    public unsafe Fmod.SoundGroup GetMasterSoundGroup()
+    public unsafe FmodSoundGroup GetMasterSoundGroup()
     {
         ThrowIfDisposed();
         Fmod.SoundGroup groupHandle;
         var result = _handle.GetMasterSoundGroup(&groupHandle);
         FmodException.ThrowIfFailed(result);
-        return groupHandle;
+        return new FmodSoundGroup(groupHandle, false);
     }
 
     #endregion
@@ -2983,7 +2947,7 @@ public class FmodSystem : FmodResource
     ///         <i>velocity_units_per_second = (position_currentframe - position_lastframe) / 0.0166667</i>.
     ///     </para>
     ///     <para>
-    ///         Users of the Studio API should call <see cref="FmodStudioSystem.SetListenerAttributes" /> instead of this function.
+    ///         Users of the Studio API should call <see cref="Studio.FmodStudioSystem.SetListenerAttributes" /> instead of this function.
     ///     </para>
     /// </remarks>
     /// <seealso cref="Get3DListenerAttributes" />
@@ -3019,7 +2983,7 @@ public class FmodSystem : FmodResource
     /// </returns>
     /// <remarks>
     ///     <para>
-    ///         Users of the Studio API should call <see cref="FmodStudioSystem.GetListenerAttributes" /> instead of this function.
+    ///         Users of the Studio API should call <see cref="Studio.FmodStudioSystem.GetListenerAttributes" /> instead of this function.
     ///     </para>
     /// </remarks>
     /// <seealso cref="Set3DListenerAttributes" />
@@ -3175,11 +3139,7 @@ public class FmodSystem : FmodResource
     ///     A tuple containing the recording device name, GUID, system rate, speaker mode, channels count, and driver state.
     /// </returns>
     /// <remarks>
-    ///     <list type="bullet">
-    ///         <item>
-    ///             <description>Units: Bytes</description>
-    ///         </item>
-    ///     </list>
+    ///     All returned size fields use bytes as the unit.
     /// </remarks>
     /// <seealso cref="Output" />
     public unsafe (string Name, Fmod.Guid Guid, int SystemRate, Fmod.SpeakerMode SpeakerMode, int SpeakerModeChannels,
@@ -3201,15 +3161,8 @@ public class FmodSystem : FmodResource
             {
                 result = _handle.GetRecordDriverInfo(id, pName, buffer.Length, &guid, &systemRate, &speakerMode,
                     &speakerModeChannels, &state);
-            }
-
-            FmodException.ThrowIfFailed(result);
-
-            fixed (sbyte* pName = buffer)
-            {
-                var len = 0;
-                while (len < buffer.Length && pName[len] != 0) len++;
-                var name = new string(pName, 0, len, Encoding.UTF8);
+                FmodException.ThrowIfFailed(result);
+                var name = Marshal.PtrToStringUTF8((IntPtr)pName) ?? string.Empty;
                 return (name, guid, systemRate, speakerMode, speakerModeChannels, state);
             }
         }
@@ -3368,7 +3321,6 @@ public class FmodSystem : FmodResource
     ///     </para>
     /// </remarks>
     /// <seealso cref="CreateGeometry" />
-    /// <seealso cref="GeometryMaxWorldSize" />
     /// <seealso cref="Settings3D" />
     public float GeometryMaxWorldSize
     {
@@ -3447,11 +3399,7 @@ public class FmodSystem : FmodResource
     ///     Newly created <see cref="FmodGeometry" /> object.
     /// </returns>
     /// <remarks>
-    ///     <list type="bullet">
-    ///         <item>
-    ///             <description>Units: Bytes</description>
-    ///         </item>
-    ///     </list>
+    ///     The <paramref name="dataSize" /> parameter is in bytes.
     /// </remarks>
     /// <seealso cref="CreateGeometry" />
     public unsafe FmodGeometry LoadGeometry(IntPtr data, int dataSize)
@@ -3514,7 +3462,6 @@ public class FmodSystem : FmodResource
     ///         glossary for an example of how to get and set user data.
     ///     </para>
     /// </remarks>
-    /// <seealso cref="UserData" />
     /// <seealso cref="SetCallback" />
     public IntPtr UserData
     {
@@ -3547,7 +3494,8 @@ public class FmodSystem : FmodResource
             if (_systemRegistry.TryGetValue((IntPtr)systemHandle.Handle, out var system))
             {
                 system.DispatchSystemCallback(type, (IntPtr)commandData1);
-                if (system._managedSystemCallback != null)
+                if (system._managedSystemCallback != null &&
+                    (system._managedSystemCallbackMask & type) != 0)
                     return system._managedSystemCallback(system, type, (IntPtr)commandData1, (IntPtr)commandData2,
                         (IntPtr)userData);
             }
@@ -3706,6 +3654,7 @@ public class FmodSystem : FmodResource
     {
         ThrowIfDisposed();
         _managedSystemCallback = callback;
+        _managedSystemCallbackMask = callbackType;
         unsafe
         {
             if (callback == null)
@@ -3715,7 +3664,9 @@ public class FmodSystem : FmodResource
             else
             {
                 if (_handle.Handle != null) _systemRegistry[(IntPtr)_handle.Handle] = this;
-                var result = _handle.SetCallback(&NativeSystemCallback, callbackType);
+                // Always register with All so C# event subscriptions are never silently dropped.
+                // The managed callback receives the actual type and can filter as needed.
+                var result = _handle.SetCallback(&NativeSystemCallback, Fmod.SystemCallbackType.All);
                 FmodException.ThrowIfFailed(result);
             }
         }
@@ -3892,4 +3843,7 @@ public class FmodSystem : FmodResource
     #endregion
 }
 
-internal class GenericChannelControl(Fmod.ChannelControl handle) : FmodChannelControl(handle);
+internal class GenericChannelControl(Fmod.ChannelControl handle) : FmodChannelControl(handle)
+{
+    internal void SetHandle(Fmod.ChannelControl newHandle) => Handle = newHandle;
+}
